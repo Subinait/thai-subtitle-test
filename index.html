@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>中泰实时字幕 · 第一阶段测试 v1.2.1</title>
+<title>中泰实时字幕 · 第一阶段测试 v1.2.2</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; background: #f4f6f7; color: #1c2733; padding: 16px 16px 32px; }
@@ -40,7 +40,7 @@
 </head>
 <body>
 <h1>中泰实时字幕 · 第一阶段测试</h1>
-<p class="version">v1.2.1（2026-12-03）：按 Lily 对 v1.2 的复审意见（msg_31）补了两个停麦边界——换向超时后迟到 end 只解锁、不自动开麦；启动超时先布好错误收尾再 abort。</p>
+<p class="version">v1.2.2（2026-12-07）：修复停止超时后迟到的无语音提示覆盖停麦安全提示——停止、换向、切后台或等待旧会话结束时，忽略迟到的无语音回调，保留橙点安全提示。</p>
 <p class="testnote">测试版：只测麦克风和泰语识别，只测识别，暂无译文；翻译待第二阶段接入。<br>本网页没有自行录音、保存或发送音频或字幕。Safari 语音识别可能使用 Apple 的在线服务处理语音；本试用只用模拟语句。</p>
 
 <div class="row" role="group" aria-label="识别方向">
@@ -78,6 +78,7 @@
     <li>快速来回换向几次，看是否只剩一路在听、字幕语种是否贴对。</li>
     <li>点「停止」后继续说一句：应无新字幕，麦克风指示消失，状态为「已停止」。</li>
     <li>如果出现「未确认停麦」：按提示检查 iPhone 顶部的麦克风指示（橙色圆点），指示还在就关闭本页或重新加载；不要以为已经停了。</li>
+    <li>长按无操作、或出现「未确认停麦」后提示变了：仍以橙色圆点为准——指示还在就关闭本页或重新加载，不要继续说话。</li>
     <li>换向时出现「未确认停麦」：迟到确认后不会自动开麦，须手动点「开始」才换向。</li>
     <li>切后台 / 锁屏一次：回来后应提示手动点「重新开始」，不应悄悄开麦。</li>
     <li>断网后恢复一次，看是否提示、能否点「重新开始」恢复。</li>
@@ -247,7 +248,7 @@
     syncButtons();
   }
 
-  // 换向超时后旧会话才结束：只解锁，不自动开麦，等用户明确点开始（Lily msg_31 第 1 点）
+  // 换向超时后旧会话才结束：只解锁，不自动开麦，等用户明确点开始
   function finishTimedOutSwitch(dir) {
     switching = false;
     pendingDir = null;
@@ -385,6 +386,9 @@
       var err = event.error || '';
       if (err === 'aborted') { return; } // 自己点的停止 / 换向 abort，不算错
       if (err === 'no-speech') {
+        // 停止 / 换向 / 切后台 / 出错等待旧会话结束时，迟到的无语音回调一律忽略：
+        // 保留原来的停麦安全提示（橙点），不改成“没听到声音”，不诱使用户继续说话。
+        if (ignoreOld()) { log('忽略迟到的无语音回调（旧会话正在收尾，保留停麦安全提示）'); return; }
         setHint('没听到声音，请靠近一点再说一次。');
         log('没检测到说话，自动续接');
         return; // 不停，onend 会自动续接；不记为故障
