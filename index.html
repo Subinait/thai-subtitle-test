@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>中泰实时字幕 · 第一阶段测试 v1.2.1</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; background: #f4f6f7; color: #1c2733; padding: 16px 16px 32px; }
+  h1 { font-size: 22px; margin: 0 0 4px; color: #0d4f5c; }
+  .version { font-size: 13px; color: #71879a; margin: 0 0 4px; }
+  .testnote { font-size: 14px; color: #44586a; background: #eef5f6; border: 1px solid #b9cdd2; border-radius: 8px; padding: 10px 12px; margin: 10px 0 16px; line-height: 1.6; }
+  .row { display: flex; gap: 10px; margin-bottom: 12px; }
+  button { font-size: 18px; padding: 14px 10px; border-radius: 10px; border: 1px solid #b9cdd2; background: #fff; color: #1c2733; flex: 1; cursor: pointer; }
+  button.active { background: #0d4f5c; color: #fff; border-color: #0d4f5c; font-weight: 700; }
+  button.start { background: #1e7d32; color: #fff; border-color: #1e7d32; font-weight: 700; font-size: 20px; }
+  button.stop { background: #b3261e; color: #fff; border-color: #b3261e; font-weight: 700; font-size: 20px; }
+  button:disabled { opacity: .45; }
+  #status { font-size: 18px; font-weight: 700; text-align: center; padding: 12px; border-radius: 10px; margin-bottom: 12px; background: #e8e8e8; color: #555; }
+  #status.listening { background: #dff0e2; color: #1e7d32; }
+  #status.error { background: #fbe3e1; color: #b3261e; }
+  #hint { font-size: 16px; color: #b3261e; min-height: 24px; margin-bottom: 12px; text-align: center; }
+  #restart { display: none; width: 100%; background: #0d4f5c; color: #fff; font-weight: 700; margin-bottom: 12px; }
+  #transcript { background: #fff; border: 1px solid #c8d4dc; border-radius: 10px; padding: 16px; min-height: 220px; max-height: 45vh; overflow-y: auto; }
+  #transcript .final { font-size: 26px; line-height: 1.5; font-weight: 700; margin: 0 0 10px; word-break: break-word; }
+  #transcript .final .tag { font-size: 13px; font-weight: 400; color: #71879a; margin-right: 6px; }
+  #transcript .interim { font-size: 26px; line-height: 1.5; color: #9aa7b1; margin: 0; word-break: break-word; }
+  #transcript .empty { font-size: 18px; color: #9aa7b1; }
+  #btnClear { flex: none; font-size: 15px; padding: 10px 18px; margin-top: 10px; }
+  details.logbox { margin-top: 14px; }
+  details.logbox summary { font-size: 14px; color: #44586a; cursor: pointer; }
+  #log { font-size: 13px; color: #71879a; margin-top: 6px; line-height: 1.6; }
+  #log div { border-bottom: 1px dashed #d5dee3; padding: 3px 0; }
+  .privacy { font-size: 13px; color: #5a6d7d; margin-top: 16px; line-height: 1.6; }
+  details.checklist { margin-top: 16px; border: 1px solid #b9cdd2; border-radius: 10px; padding: 12px 14px; background: #fff; }
+  details.checklist summary { font-size: 16px; font-weight: 700; color: #0d4f5c; cursor: pointer; }
+  details.checklist li { font-size: 14px; line-height: 1.7; color: #1c2733; }
+  details.checklist .pass { font-size: 14px; line-height: 1.6; color: #44586a; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>中泰实时字幕 · 第一阶段测试</h1>
+<p class="version">v1.2.1（2026-12-03）：按 Lily 对 v1.2 的复审意见（msg_31）补了两个停麦边界——换向超时后迟到 end 只解锁、不自动开麦；启动超时先布好错误收尾再 abort。</p>
+<p class="testnote">测试版：只测麦克风和泰语识别，只测识别，暂无译文；翻译待第二阶段接入。<br>本网页没有自行录音、保存或发送音频或字幕。Safari 语音识别可能使用 Apple 的在线服务处理语音；本试用只用模拟语句。</p>
+
+<div class="row" role="group" aria-label="识别方向">
+  <button id="btnZh" type="button">听中文<br><span style="font-size:14px;">中 → 泰 · 只测识别，暂无译文</span></button>
+  <button id="btnTh" type="button" class="active">听泰语<br><span style="font-size:14px;">泰 → 中 · 只测识别，暂无译文</span></button>
+</div>
+
+<div id="status">已停止</div>
+<p id="hint"></p>
+<button id="restart" type="button">重新开始</button>
+
+<div class="row">
+  <button id="btnStart" type="button" class="start">开始</button>
+  <button id="btnStop" type="button" class="stop" disabled>停止</button>
+</div>
+
+<div id="transcript" aria-live="polite">
+  <p class="empty">点「开始」后说话，识别结果会大字显示在这里。</p>
+</div>
+<button id="btnClear" type="button">清空字幕</button>
+
+<details class="logbox">
+  <summary>运行日志（点开查看）</summary>
+  <div id="log"></div>
+</details>
+
+<p class="privacy">隐私说明：本网页没有自行录音、保存或发送音频或字幕。Safari 语音识别可能使用 Apple 的在线服务处理语音；Apple 实际如何处理，须以目标设备的实际情况为准，本页不作承诺。本试用只用模拟语句，不用真实工作内容。使用外部识别或翻译前，须先说明数据去向并取得同意。<br>打开方式：请用 HTTPS 链接打开本页；不要下载文件打开，也不要用局域网地址打开。</p>
+
+<details class="checklist">
+  <summary>泰国真机验收表（第一阶段通过标准）</summary>
+  <ul>
+    <li>记录机型、iOS 版本，以及用 Wi-Fi 还是移动数据。</li>
+    <li>首次允许麦克风；如拒绝，改允许后点「重新开始」再试。</li>
+    <li>泰语与普通话各读几句模拟问路、购物短句，加入门牌、金额与日期。</li>
+    <li>快速来回换向几次，看是否只剩一路在听、字幕语种是否贴对。</li>
+    <li>点「停止」后继续说一句：应无新字幕，麦克风指示消失，状态为「已停止」。</li>
+    <li>如果出现「未确认停麦」：按提示检查 iPhone 顶部的麦克风指示（橙色圆点），指示还在就关闭本页或重新加载；不要以为已经停了。</li>
+    <li>换向时出现「未确认停麦」：迟到确认后不会自动开麦，须手动点「开始」才换向。</li>
+    <li>切后台 / 锁屏一次：回来后应提示手动点「重新开始」，不应悄悄开麦。</li>
+    <li>断网后恢复一次，看是否提示、能否点「重新开始」恢复。</li>
+    <li>记下：出字耗时、关键数字是否写对、是否混贴语种、恢复是否要手点。</li>
+  </ul>
+  <p class="pass">通过标准：泰语识别可靠、停麦通过，才算第一阶段通过。「网页能打开」只算部署检查，不算通过。</p>
+</details>
+
+<script>
+(function () {
+  'use strict';
+
+  var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var statusEl = document.getElementById('status');
+  var hintEl = document.getElementById('hint');
+  var restartBtn = document.getElementById('restart');
+  var startBtn = document.getElementById('btnStart');
+  var stopBtn = document.getElementById('btnStop');
+  var clearBtn = document.getElementById('btnClear');
+  var btnZh = document.getElementById('btnZh');
+  var btnTh = document.getElementById('btnTh');
+  var transcriptEl = document.getElementById('transcript');
+  var logEl = document.getElementById('log');
+
+  var LANGS = { zh: 'zh-CN', th: 'th-TH' };
+  var STOP_TIMEOUT_MS = 2000;   // 等旧会话真正结束的最长等待；超时进入「未确认停麦」，不按已停处理
+  var SWITCH_TIMEOUT_MS = 2000; // 同上，用于换向
+  var START_TIMEOUT_MS = 5000;  // start() 不抛错也没有 onstart 回调的最长等待；超时提示失败并收尾
+  var FAIL_STREAK_LIMIT = 5;    // 连续无结果短会话达到 5 次，停掉自动续接
+  var SHORT_SESSION_MS = 5000;  // 5 秒内结束且无结果的会话，计一次失败
+
+  var currentDir = 'th'; // 默认先测泰语：泰 → 中
+  var session = null;    // 当前会话 { id, dir, lang, rec, startedAt, sawResult, errored, started }
+  var sessionSeq = 0;
+  var wantListening = false; // 用户想一直听着
+  var stopping = false;     // 用户点了停止，等旧会话真正结束
+  var switching = false;    // 换向进行中：等旧会话结束再开新会话
+  var pendingDir = null;    // 换向目标
+  var endWait = null;       // 等旧会话结束确认 { kind: 'stop'|'switch'|'background'|'error', timedOut, timer }
+  var unconfirmed = null;   // 等旧会话结束超时：{ kind, pendingDir }，麦克风状态未知
+  var startTimer = null;    // 等 onstart 回调的定时器
+  var failStreak = 0;       // 连续无结果短会话
+  var lastError = null;     // 未清除的错误原因，保留到用户重试
+  var bgStopped = false;    // 因切后台 / 锁屏而停
+  var interimEl = null;
+
+  function now() {
+    var d = new Date();
+    return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+  }
+
+  function log(msg) {
+    var div = document.createElement('div');
+    div.textContent = now() + ' ' + msg;
+    logEl.appendChild(div);
+  }
+
+  function setStatus(state, text) {
+    statusEl.className = state;
+    statusEl.textContent = text;
+  }
+
+  function setHint(text) {
+    hintEl.textContent = text || '';
+  }
+
+  function showRestart(show) {
+    restartBtn.style.display = show ? 'block' : 'none';
+  }
+
+  function dirLabel(dir) {
+    return dir === 'th' ? '泰语' : '中文';
+  }
+
+  function syncButtons() {
+    var waitingEnd = !!endWait || !!unconfirmed; // 旧会话未确认结束：不新开、不换向、不放开重新开始
+    var busy = stopping || switching || waitingEnd;
+    startBtn.disabled = wantListening || busy;
+    // 停止在换向中（含未确认换向）保持可点，用于取消换向；其余等待时不可点
+    stopBtn.disabled = !(wantListening || switching || (unconfirmed && unconfirmed.kind === 'switch'));
+    btnZh.disabled = busy;
+    btnTh.disabled = busy;
+    restartBtn.disabled = waitingEnd;
+  }
+
+  function updateDirButtons() {
+    btnZh.classList.toggle('active', currentDir === 'zh');
+    btnTh.classList.toggle('active', currentDir === 'th');
+  }
+
+  function clearInterim() {
+    if (interimEl) { interimEl.remove(); interimEl = null; }
+  }
+
+  function appendFinal(text, dir) {
+    var empty = transcriptEl.querySelector('.empty');
+    if (empty) { empty.remove(); }
+    var p = document.createElement('p');
+    p.className = 'final';
+    var tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = '【' + dirLabel(dir) + '】'; // 用会话启动时的语言贴标签，不用全局 currentDir
+    p.appendChild(tag);
+    p.appendChild(document.createTextNode(text));
+    transcriptEl.appendChild(p);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function showInterim(text) {
+    if (!interimEl) {
+      var empty = transcriptEl.querySelector('.empty');
+      if (empty) { empty.remove(); }
+      interimEl = document.createElement('p');
+      interimEl.className = 'interim';
+      transcriptEl.appendChild(interimEl);
+    }
+    interimEl.textContent = text;
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  // 等旧会话真正结束：先读会话 ID、设状态、定时器，再由调用方 abort。超时不算结束，进「未确认停麦」。
+  function armEndTimer(kind, ms) {
+    clearEndWait();
+    var s = session;
+    var id = s ? s.id : 0;
+    endWait = {
+      kind: kind,
+      timedOut: false,
+      timer: setTimeout(function () {
+        if (session && session.id === id && endWait) {
+          endWait.timedOut = true;
+          enterUnconfirmed(endWait.kind);
+        }
+      }, ms)
+    };
+  }
+
+  function clearEndWait() {
+    if (endWait) { clearTimeout(endWait.timer); endWait = null; }
+  }
+
+  // 超时不是停麦确认：保留旧会话，不新开，不显示「已停止」；迟到的正常 end 可以解锁。
+  function enterUnconfirmed(kind) {
+    unconfirmed = { kind: kind, pendingDir: pendingDir };
+    var hints = {
+      stop: '麦克风可能还在开着：请看 iPhone 顶部的麦克风指示（橙色圆点）是否还在；如果还在，请关闭本页或重新加载本页；不要以为已经停了。',
+      switch: '旧会话还没确认结束，换向已暂停，不会新开一路；请看 iPhone 顶部的麦克风指示（橙色圆点）是否还在；如果还在，请关闭本页或重新加载本页。',
+      background: '切到后台后，麦克风可能还在开着：请看 iPhone 顶部的麦克风指示（橙色圆点）是否还在；如果还在，请关闭本页或重新加载本页；回来后不要直接点开始。',
+      error: '出错后，麦克风可能还在开着：请看 iPhone 顶部的麦克风指示（橙色圆点）是否还在；如果还在，请关闭本页或重新加载本页；不要以为已经停了。'
+    };
+    setStatus('error', '未确认停麦');
+    setHint(hints[kind] || hints.stop);
+    showRestart(false);
+    log('等旧会话结束超时，进入未确认停麦（' + kind + '）');
+    syncButtons();
+  }
+
+  // 旧会话结束确认后的收尾：停止 / 切后台 / 错误三种都不自动开麦
+  function finishStop() {
+    stopping = false;
+    session = null;
+    unconfirmed = null;
+    setStatus('', '已停止');
+    setHint('');
+    showRestart(false);
+    log('已停止（麦克风已停）');
+    syncButtons();
+  }
+
+  // 换向超时后旧会话才结束：只解锁，不自动开麦，等用户明确点开始（Lily msg_31 第 1 点）
+  function finishTimedOutSwitch(dir) {
+    switching = false;
+    pendingDir = null;
+    session = null;
+    unconfirmed = null;
+    wantListening = false;
+    setStatus('', '已停止');
+    setHint('换向已暂停：旧会话刚确认结束，请点「开始」重新开始（' + dirLabel(dir || currentDir) + '）。');
+    showRestart(true);
+    log('换向超时后旧会话才结束，不自动开麦，等用户手动开始');
+    syncButtons();
+  }
+
+  function finishBackgroundStop() {
+    session = null;
+    unconfirmed = null;
+    setStatus('', '已停止');
+    setHint('已切到后台，麦克风已停；回来后请点「重新开始」。');
+    showRestart(true);
+    log('切到后台，已停麦（需手动重新开始）');
+    syncButtons();
+  }
+
+  function finishError() {
+    session = null;
+    unconfirmed = null;
+    // 错误状态与提示保留 enterErrorState 写的内容，只放开重新开始
+    setStatus('error', '出错');
+    showRestart(true);
+    syncButtons();
+  }
+
+  function clearStartTimeout() {
+    if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+  }
+
+  // start() 不抛错却没有 onstart 回调时加有限超时，不无限卡在「正在连接」
+  function armStartTimeout(s) {
+    clearStartTimeout();
+    var id = s.id;
+    startTimer = setTimeout(function () {
+      if (session && session.id === id && !s.started) {
+        log('启动识别无回应，正在收尾');
+        var rec = s.rec; // 先捕获旧会话
+        // 先记错误、停续接、布好结束确认，再 abort：abort 若同步触发 end，回调走已布好的 error 收尾，不会误续接
+        enterErrorState('start-timeout', '启动识别没有回应（可能麦克风或网络卡住了）。请点「重新开始」。');
+        try { rec.abort(); } catch (e) { /* 已停 */ }
+      }
+    }, START_TIMEOUT_MS);
+  }
+
+  // 进入错误状态：错误原因保留到用户重试；旧会话没结束前不放开重新开始，等 end 确认
+  function enterErrorState(err, hintText) {
+    if (endWait) {
+      // 已在等旧会话结束（停止/换向/后台）：只记下错误，不动界面，等 end 确认后再说
+      lastError = err;
+      log('错误（等待旧会话结束）: ' + err);
+      return;
+    }
+    wantListening = false;
+    stopping = false;
+    switching = false;
+    pendingDir = null;
+    clearStartTimeout();
+    lastError = err;
+    setStatus('error', '出错');
+    setHint(hintText);
+    log('错误：' + err);
+    showRestart(false); // 先不放开重新开始，等旧会话结束确认后再放开
+    if (session) {
+      // 旧会话还没结束：等它的 end 确认，超时进「未确认停麦」
+      armEndTimer('error', STOP_TIMEOUT_MS);
+    } else {
+      showRestart(true);
+    }
+    syncButtons();
+  }
+
+  function createSession(dir) {
+    var rec = new SpeechRecognition();
+    var s = {
+      id: ++sessionSeq,
+      dir: dir,
+      lang: LANGS[dir],
+      rec: rec,
+      startedAt: Date.now(),
+      sawResult: false,
+      errored: false,
+      started: false
+    };
+    rec.lang = s.lang;
+    rec.continuous = true; // iOS Safari 会忽略此项，每句话后仍自动停，靠 onend 自动续接
+    rec.interimResults = true; // iOS 上 interim 可能不稳定，final 为准
+    rec.maxAlternatives = 1;
+
+    // 每个回调先核对会话 ID：旧会话的迟到回调一律忽略
+    function isCurrent() { return session && session.id === s.id; }
+    // 旧会话未确认结束前：它的迟到回调一律忽略，不亮绿、不上字幕、不新开
+    function ignoreOld() { return stopping || switching || bgStopped || endWait || unconfirmed; }
+
+    rec.onstart = function () {
+      if (!isCurrent()) { return; }
+      if (ignoreOld()) { return; } // 已要求停止/换向/切后台/出错：迟到的 onstart 不亮绿
+      s.started = true;
+      clearStartTimeout();
+      s.startedAt = Date.now();
+      s.sawResult = false; // 新一轮开始：重新统计本轮有无结果
+      setStatus('listening', '正在听（' + dirLabel(s.dir) + '）'); // 收到 onstart 才亮绿
+      setHint('');
+      showRestart(false);
+      syncButtons();
+    };
+
+    rec.onresult = function (event) {
+      if (!isCurrent()) { return; } // 旧会话的结果不采用（换向/停止后失效）
+      if (ignoreOld()) { return; } // 停止/换向/切后台/出错后到达的结果失效，不上字幕
+      var interim = '';
+      for (var i = event.resultIndex; i < event.results.length; i++) {
+        var res = event.results[i];
+        if (res.isFinal) {
+          appendFinal(res[0].transcript, s.dir);
+        } else {
+          interim += res[0].transcript;
+        }
+      }
+      if (interim || event.results.length) {
+        s.sawResult = true;
+        failStreak = 0; // 成功产出后清零
+      }
+      if (interim) { showInterim(interim); } else { clearInterim(); }
+    };
+
+    rec.onerror = function (event) {
+      if (!isCurrent()) { return; }
+      var err = event.error || '';
+      if (err === 'aborted') { return; } // 自己点的停止 / 换向 abort，不算错
+      if (err === 'no-speech') {
+        setHint('没听到声音，请靠近一点再说一次。');
+        log('没检测到说话，自动续接');
+        return; // 不停，onend 会自动续接；不记为故障
+      }
+      // 其余错误：停掉自动续接，错误原因保留到用户重试
+      s.errored = true;
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        enterErrorState(err, '麦克风权限被拒绝。请在 Safari 里允许麦克风，或去系统设置里开启；再点「重新开始」。');
+      } else if (err === 'audio-capture') {
+        enterErrorState(err, '找不到麦克风，或麦克风正被别的程序占用。请检查后点「重新开始」。');
+      } else if (err === 'network') {
+        enterErrorState(err, '网络有问题，识别发不出去（Safari 识别要联网）。请检查网络后点「重新开始」。');
+      } else if (err === 'language-not-supported') {
+        enterErrorState(err, '这台 iPhone 不支持“' + dirLabel(s.dir) + '”的网页识别。请换另一个方向试试，或把结果记下来告诉我们。');
+      } else {
+        enterErrorState(err, '识别出错（' + err + '），请点「重新开始」。');
+      }
+    };
+
+    rec.onend = function () {
+      if (!isCurrent()) { return; } // 旧会话的 end 不碰新会话
+      clearInterim();
+      clearStartTimeout();
+      if (endWait) {
+        // 同一个结束确认流程：停止 / 换向 / 切后台 / 错误都先等旧会话真正结束
+        var kind = endWait.kind;
+        var dir = pendingDir;
+        var timedOut = endWait.timedOut || !!unconfirmed; // 已进「未确认停麦」：迟到 end 只解锁
+        clearEndWait();
+        unconfirmed = null;
+        if (kind === 'stop') { finishStop(); return; }
+        if (kind === 'switch') {
+          // 换向：未超时才自动开新会话；已超时（页面已显示「未确认停麦／换向已暂停」）时，
+          // 迟到的 end 只解锁、不自动开麦，等用户明确点「开始」/「重新开始」。
+          if (timedOut) { finishTimedOutSwitch(dir); return; }
+          switching = false;
+          pendingDir = null;
+          session = null;
+          log('旧会话已结束，换向到' + dirLabel(dir));
+          startSession(dir);
+          return;
+        }
+        if (kind === 'background') { finishBackgroundStop(); return; }
+        if (kind === 'error') { finishError(); return; }
+      }
+      if (stopping) { finishStop(); return; } // 兜底：无 endWait 的停止
+      if (bgStopped) { finishBackgroundStop(); return; } // 兜底：无 endWait 的切后台
+      if (switching) { // 兜底：无 endWait 的换向
+        var d = pendingDir;
+        switching = false;
+        pendingDir = null;
+        session = null;
+        if (unconfirmed) { finishTimedOutSwitch(d); return; } // 已超时：只解锁，不自动开麦
+        log('旧会话已结束，换向到' + dirLabel(d));
+        startSession(d);
+        return;
+      }
+      if (s.errored) {
+        // 错误已由 onerror 处理并显示；onend 不再覆盖为“已停止”
+        session = null;
+        syncButtons();
+        return;
+      }
+      if (!wantListening) {
+        session = null;
+        setStatus('', '已停止');
+        syncButtons();
+        return;
+      }
+      // iOS Safari 每句话后自动停，这是正常现象，自动续接；
+      // 只统计连续无结果短会话，不把每句正常结束计为故障
+      var lived = Date.now() - s.startedAt;
+      if (!s.sawResult && lived < SHORT_SESSION_MS) {
+        failStreak++;
+      } else {
+        failStreak = 0;
+      }
+      if (failStreak >= FAIL_STREAK_LIMIT) {
+        session = null; // 本会话已结束：先清掉，再进错误状态，不等一个不会来的 end
+        enterErrorState('repeated-interruption', '识别反复中断（可能网络不稳）。请检查网络后点「重新开始」。');
+        log('连续无结果短会话已达 ' + FAIL_STREAK_LIMIT + ' 次，停止自动续接');
+        return;
+      }
+      log('识别停了一次，自动续接');
+      setStatus('', '正在连接…'); // 续接中不亮绿，等 onstart 再亮
+      s.sawResult = false; // 新一轮开始：重新统计本轮有无结果
+      s.startedAt = Date.now();
+      s.started = false;
+      try {
+        rec.start();
+        armStartTimeout(s); // 续接无回调也加有限超时，不无限卡在「正在连接」
+      } catch (e) {
+        // 续接失败不吞错：回可点击的重试状态，不假显“正在听”
+        session = null; // 本会话已结束：先清掉，再进错误状态
+        enterErrorState('restart-failed', '续接失败（' + (e && e.message ? e.message : e) + '），请点「重新开始」。');
+      }
+    };
+
+    return s;
+  }
+
+  function startSession(dir) {
+    if (!SpeechRecognition) { return; }
+    clearInterim(); // 换向 / 重开时清掉临时字幕
+    var s = createSession(dir);
+    session = s;
+    currentDir = dir;
+    updateDirButtons();
+    setStatus('', '正在连接…'); // 未收到 onstart 前不亮绿
+    try {
+      s.rec.start();
+      log('开始识别（' + dirLabel(dir) + '，' + s.lang + '）');
+      armStartTimeout(s); // start() 不抛错却没有回调时加有限超时
+    } catch (e) {
+      session = null;
+      enterErrorState('start-failed', '启动识别失败：' + (e && e.message ? e.message : e) + '。请点「重新开始」。');
+      return;
+    }
+    syncButtons();
+  }
+
+  function startRecognition() {
+    if (!SpeechRecognition) { return; }
+    if (stopping || switching || endWait || unconfirmed) { return; } // 旧会话未确认结束：不新开
+    if (!window.isSecureContext) {
+      // 非安全上下文直接提示 HTTPS，不继续启动
+      setHint('当前不是安全连接（HTTPS 或本地服务），Safari 可能不给麦克风权限。请用 HTTPS 链接打开本页。');
+      return;
+    }
+    wantListening = true;
+    bgStopped = false;
+    lastError = null;
+    failStreak = 0;
+    showRestart(false);
+    startSession(currentDir);
+  }
+
+  function stopRecognition() {
+    if (!wantListening && !session) { return; }
+    // 取消自动续接和挂起的换向，失效旧结果
+    wantListening = false;
+    switching = false;
+    pendingDir = null;
+    clearInterim();
+    clearStartTimeout();
+    if (!session) {
+      setStatus('', '已停止');
+      setHint('');
+      showRestart(false);
+      log('已停止');
+      syncButtons();
+      return;
+    }
+    stopping = true; // 先设定收尾状态（abort 前）
+    if (unconfirmed) {
+      // 已超时未确认：保持「未确认停麦」，只把原因改成停止，等迟到的 end 解锁
+      unconfirmed.kind = 'stop';
+      if (endWait) { endWait.kind = 'stop'; }
+    } else {
+      setStatus('', '正在停止…'); // 保持“正在停止”直到旧会话真正结束
+      setHint('正在停止麦克风…');
+      armEndTimer('stop', STOP_TIMEOUT_MS); // 先设定时器（abort 前）
+    }
+    syncButtons();
+    try { session.rec.abort(); } catch (e) { /* 已停 */ } // 再 abort
+  }
+
+  function setDirection(dir) {
+    if (dir === currentDir && !switching) { return; }
+    if (stopping) { return; } // 正在停止时不接受换向
+    clearInterim(); // 换向时清掉临时字幕
+    if (!wantListening || !session) {
+      // 没在听：只改方向，不开识别
+      currentDir = dir;
+      updateDirButtons();
+      return;
+    }
+    if (switching) {
+      // 换向进行中：只更新目标（最新一次点击为准），不开第二路
+      pendingDir = dir;
+      currentDir = dir;
+      updateDirButtons();
+      log('换向目标改为' + dirLabel(dir) + '（等旧会话结束）');
+      return;
+    }
+    if (endWait || unconfirmed) {
+      // 正在等旧会话结束（非换向原因，如停止/后台/错误）：不接受新换向
+      return;
+    }
+    // 串行换向：先 abort 旧会话，等其 end 再开新会话
+    switching = true; // 先设定收尾状态（abort 前）
+    pendingDir = dir;
+    currentDir = dir;
+    updateDirButtons();
+    setStatus('', '正在换向…');
+    syncButtons();
+    clearStartTimeout();
+    armEndTimer('switch', SWITCH_TIMEOUT_MS); // 先设定时器（abort 前）
+    try { session.rec.abort(); } catch (e) { /* 已停 */ } // 再 abort
+  }
+
+  function stopForBackground() {
+    if (!wantListening && !session) { return; }
+    // 切后台 / 锁屏：走同一个结束确认流程，尽力停麦，不自动恢复
+    clearStartTimeout();
+    wantListening = false;
+    switching = false;
+    pendingDir = null;
+    bgStopped = true;
+    clearInterim();
+    if (!session) {
+      finishBackgroundStop();
+      return;
+    }
+    if (endWait) {
+      // 已在等旧会话结束：只把原因改成切后台，不重设定时器
+      endWait.kind = 'background';
+      if (unconfirmed) {
+        unconfirmed.kind = 'background';
+      } else {
+        setStatus('', '正在停止…');
+        setHint('已切到后台，正在停止麦克风…');
+      }
+      syncButtons();
+      return;
+    }
+    setStatus('', '正在停止…');
+    setHint('已切到后台，正在停止麦克风…');
+    syncButtons();
+    armEndTimer('background', STOP_TIMEOUT_MS); // 先设定时器（abort 前）
+    try { session.rec.abort(); } catch (e) { /* 已停 */ } // 再 abort
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { stopForBackground(); }
+    // 恢复可见时不悄悄开麦：hint 已提示手动点「重新开始」
+  });
+  window.addEventListener('pagehide', stopForBackground);
+
+  // 不支持的浏览器：直接说明，不装作能用
+  if (!SpeechRecognition) {
+    setStatus('error', '出错');
+    setHint('这个浏览器不支持网页语音识别。请用 iPhone 的 Safari 打开本页（iOS 14.5 及以上）。');
+    startBtn.disabled = true;
+    stopBtn.disabled = true;
+    clearBtn.disabled = true;
+    btnZh.disabled = true;
+    btnTh.disabled = true;
+    log('不支持：无 webkitSpeechRecognition');
+  }
+
+  btnZh.addEventListener('click', function () { setDirection('zh'); });
+  btnTh.addEventListener('click', function () { setDirection('th'); });
+  startBtn.addEventListener('click', startRecognition);
+  stopBtn.addEventListener('click', stopRecognition);
+  restartBtn.addEventListener('click', function () {
+    failStreak = 0;
+    lastError = null;
+    showRestart(false);
+    startRecognition();
+  });
+  clearBtn.addEventListener('click', function () {
+    clearInterim();
+    transcriptEl.innerHTML = '';
+    var p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = '点「开始」后说话，识别结果会大字显示在这里。';
+    transcriptEl.appendChild(p);
+    log('已清空字幕');
+  });
+})();
+</script>
+</body>
+</html>
