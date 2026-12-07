@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>中泰实时字幕 · 第一阶段测试 v1.2.2</title>
+<title>中泰实时字幕 v2.0.0</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; background: #f4f6f7; color: #1c2733; padding: 16px 16px 32px; }
@@ -24,6 +24,9 @@
   #transcript { background: #fff; border: 1px solid #c8d4dc; border-radius: 10px; padding: 16px; min-height: 220px; max-height: 45vh; overflow-y: auto; }
   #transcript .final { font-size: 26px; line-height: 1.5; font-weight: 700; margin: 0 0 10px; word-break: break-word; }
   #transcript .final .tag { font-size: 13px; font-weight: 400; color: #71879a; margin-right: 6px; }
+  #transcript .trans { font-size: 22px; line-height: 1.5; color: #0d4f5c; margin: 0 0 10px; word-break: break-word; }
+  #transcript .trans .tag { font-size: 13px; font-weight: 400; color: #71879a; margin-right: 6px; }
+  #transcript .trans-fail { font-size: 14px; line-height: 1.5; color: #9aa7b1; margin: 0 0 10px; }
   #transcript .interim { font-size: 26px; line-height: 1.5; color: #9aa7b1; margin: 0; word-break: break-word; }
   #transcript .empty { font-size: 18px; color: #9aa7b1; }
   #btnClear { flex: none; font-size: 15px; padding: 10px 18px; margin-top: 10px; }
@@ -39,13 +42,13 @@
 </style>
 </head>
 <body>
-<h1>中泰实时字幕 · 第一阶段测试</h1>
-<p class="version">v1.2.2（2026-12-07）：修复停止超时后迟到的无语音提示覆盖停麦安全提示——停止、换向、切后台或等待旧会话结束时，忽略迟到的无语音回调，保留橙点安全提示。</p>
-<p class="testnote">测试版：只测麦克风和泰语识别，只测识别，暂无译文；翻译待第二阶段接入。<br>本网页没有自行录音、保存或发送音频或字幕。Safari 语音识别可能使用 Apple 的在线服务处理语音；本试用只用模拟语句。</p>
+<h1>中泰实时字幕</h1>
+<p class="version">v2.0.0（2026-12-07）：完整版——识别 + 实时翻译；保留停麦安全修复（停止、换向、切后台或等待旧会话结束时，忽略迟到的无语音回调，保留橙点安全提示）。</p>
+<p class="testnote">完整版：识别 + 实时翻译。原文字幕立即显示，译文随后显示。识别用 Safari 语音识别；译文由在线翻译服务生成。<br>本网页没有自行录音、保存或发送音频；识别出的文字会发给翻译服务生成译文，译文只显示在本页。</p>
 
 <div class="row" role="group" aria-label="识别方向">
-  <button id="btnZh" type="button">听中文<br><span style="font-size:14px;">中 → 泰 · 只测识别，暂无译文</span></button>
-  <button id="btnTh" type="button" class="active">听泰语<br><span style="font-size:14px;">泰 → 中 · 只测识别，暂无译文</span></button>
+  <button id="btnZh" type="button">听中文<br><span style="font-size:14px;">中 → 泰 · 识别 + 翻译</span></button>
+  <button id="btnTh" type="button" class="active">听泰语<br><span style="font-size:14px;">泰 → 中 · 识别 + 翻译</span></button>
 </div>
 
 <div id="status">已停止</div>
@@ -67,24 +70,26 @@
   <div id="log"></div>
 </details>
 
-<p class="privacy">隐私说明：本网页没有自行录音、保存或发送音频或字幕。Safari 语音识别可能使用 Apple 的在线服务处理语音；Apple 实际如何处理，须以目标设备的实际情况为准，本页不作承诺。本试用只用模拟语句，不用真实工作内容。使用外部识别或翻译前，须先说明数据去向并取得同意。<br>打开方式：请用 HTTPS 链接打开本页；不要下载文件打开，也不要用局域网地址打开。</p>
+<p class="privacy">隐私说明：本网页没有自行录音、保存音频。识别出的文字会发给翻译服务生成译文，译文只显示在本页，不保存。Safari 语音识别可能使用 Apple 的在线服务处理语音；Apple 实际如何处理，须以目标设备的实际情况为准，本页不作承诺。本试用只用模拟语句，不用真实工作内容。使用外部识别或翻译前，须先说明数据去向并取得同意。<br>打开方式：请用 HTTPS 链接打开本页；不要下载文件打开，也不要用局域网地址打开。</p>
 
 <details class="checklist">
-  <summary>泰国真机验收表（第一阶段通过标准）</summary>
+  <summary>泰国真机验收表（完整版通过标准）</summary>
   <ul>
     <li>记录机型、iOS 版本，以及用 Wi-Fi 还是移动数据。</li>
     <li>首次允许麦克风；如拒绝，改允许后点「重新开始」再试。</li>
     <li>泰语与普通话各读几句模拟问路、购物短句，加入门牌、金额与日期。</li>
+    <li>每句说完后，译文随后出现，语种贴对（说中文出泰语译文，说泰语出中文译文）。</li>
+    <li>换向后，译文方向跟着换（说中文→泰语译文，说泰语→中文译文）。</li>
     <li>快速来回换向几次，看是否只剩一路在听、字幕语种是否贴对。</li>
     <li>点「停止」后继续说一句：应无新字幕，麦克风指示消失，状态为「已停止」。</li>
     <li>如果出现「未确认停麦」：按提示检查 iPhone 顶部的麦克风指示（橙色圆点），指示还在就关闭本页或重新加载；不要以为已经停了。</li>
     <li>长按无操作、或出现「未确认停麦」后提示变了：仍以橙色圆点为准——指示还在就关闭本页或重新加载，不要继续说话。</li>
     <li>换向时出现「未确认停麦」：迟到确认后不会自动开麦，须手动点「开始」才换向。</li>
     <li>切后台 / 锁屏一次：回来后应提示手动点「重新开始」，不应悄悄开麦。</li>
-    <li>断网后恢复一次，看是否提示、能否点「重新开始」恢复。</li>
-    <li>记下：出字耗时、关键数字是否写对、是否混贴语种、恢复是否要手点。</li>
+    <li>断网后恢复一次，看是否提示、能否点「重新开始」恢复；断网时翻译显示「翻译暂时不可用」，原文字幕照常出、识别不停。</li>
+    <li>记下：出字耗时、译文耗时、关键数字是否写对、是否混贴语种、恢复是否要手点。</li>
   </ul>
-  <p class="pass">通过标准：泰语识别可靠、停麦通过，才算第一阶段通过。「网页能打开」只算部署检查，不算通过。</p>
+  <p class="pass">通过标准：泰语识别可靠、译文语种贴对、停麦通过，才算完整版通过。「网页能打开」只算部署检查，不算通过。</p>
 </details>
 
 <script>
@@ -109,6 +114,9 @@
   var START_TIMEOUT_MS = 5000;  // start() 不抛错也没有 onstart 回调的最长等待；超时提示失败并收尾
   var FAIL_STREAK_LIMIT = 5;    // 连续无结果短会话达到 5 次，停掉自动续接
   var SHORT_SESSION_MS = 5000;  // 5 秒内结束且无结果的会话，计一次失败
+
+  var PROXY_URL = 'https://translate-thai-sule-proxy-fyudylowkn.cn-beijing.fcapp.run';
+  var TRANSLATE_TIMEOUT_MS = 15000; // 翻译超时：只记一条“翻译暂时不可用”，不拦识别、不停麦
 
   var currentDir = 'th'; // 默认先测泰语：泰 → 中
   var session = null;    // 当前会话 { id, dir, lang, rec, startedAt, sawResult, errored, started }
@@ -185,6 +193,72 @@
     p.appendChild(document.createTextNode(text));
     transcriptEl.appendChild(p);
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    return p;
+  }
+
+  // 译文：挂在原句下面。原句被清空删掉后（anchor 已脱离文档），迟到的译文不再补。
+  function appendTranslation(anchorEl, text, targetDir) {
+    if (!anchorEl || !anchorEl.parentNode) { return; }
+    var p = document.createElement('p');
+    p.className = 'trans';
+    var tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = '【译文·' + dirLabel(targetDir) + '】';
+    p.appendChild(tag);
+    p.appendChild(document.createTextNode(text));
+    anchorEl.parentNode.insertBefore(p, anchorEl.nextSibling);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function showTransFail(anchorEl) {
+    if (!anchorEl || !anchorEl.parentNode) { return; }
+    var p = document.createElement('p');
+    p.className = 'trans-fail';
+    p.textContent = '（翻译暂时不可用）';
+    anchorEl.parentNode.insertBefore(p, anchorEl.nextSibling);
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  // 带超时的 fetch：超时或失败只记一条“翻译暂时不可用”，不拦识别、不停麦。
+  function fetchWithTimeout(url, options, ms) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (!done) { done = true; reject(new Error('timeout')); }
+      }, ms);
+      fetch(url, options).then(function (res) {
+        if (done) { return; }
+        done = true;
+        clearTimeout(timer);
+        resolve(res);
+      }, function (err) {
+        if (done) { return; }
+        done = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+  }
+
+  // 终句识别完成即发翻译：原句立即显示，译文到后补在原句下面。方向取会话自身的语言，换向自动跟着换。
+  function translateFinal(text, dir, anchorEl) {
+    var source = dir;
+    var target = dir === 'zh' ? 'th' : 'zh';
+    fetchWithTimeout(PROXY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, sourceLanguage: source, targetLanguage: target })
+    }, TRANSLATE_TIMEOUT_MS).then(function (res) {
+      return res.json();
+    }).then(function (data) {
+      if (!data || data.error || typeof data.translation !== 'string' || !data.translation) {
+        showTransFail(anchorEl);
+        return;
+      }
+      appendTranslation(anchorEl, data.translation, target);
+    }).catch(function () {
+      showTransFail(anchorEl);
+    });
   }
 
   function showInterim(text) {
@@ -369,7 +443,8 @@
       for (var i = event.resultIndex; i < event.results.length; i++) {
         var res = event.results[i];
         if (res.isFinal) {
-          appendFinal(res[0].transcript, s.dir);
+          var anchor = appendFinal(res[0].transcript, s.dir);
+          translateFinal(res[0].transcript, s.dir, anchor);
         } else {
           interim += res[0].transcript;
         }
