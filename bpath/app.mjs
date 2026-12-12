@@ -29,7 +29,7 @@ $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('stop').onclick=()=>stop();
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
-const errors={invite_required:'邀请不正确或已失效',limit_reached:'测试通道忙或额度已达上限',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
+const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / โควตาหมดแล้ว โปรดติดต่อ Ben แล้วรีเฟรชหน้า',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
 function onMessage(s,m){
   if(active!==s)return;
   if(m.type==='closed'){stop((errors[m.reason]||'连接已结束')+'，麦克风已关闭');return;}
