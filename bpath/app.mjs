@@ -1,7 +1,9 @@
 import {Pcm16} from './audio.mjs';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
-const invite=new URLSearchParams(location.hash.slice(1)).get('invite');
-const token=/^[A-Za-z0-9_-]{32,120}$/.test(invite||'')?invite:null;
+const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
+let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
+const token=/^[A-Za-z0-9_-]{32,120}$/.test(invite||'')?invite:(/^[A-Za-z0-9_-]{32,120}$/.test(stored||'')?stored:null);
+if(token)try{localStorage.setItem('inviteToken',token);}catch{}
 if(location.hash)history.replaceState(null,'',location.pathname+location.search);
 let lang='th', target='zh', active=null, disclosed=false;
 const now=()=>performance.now();
