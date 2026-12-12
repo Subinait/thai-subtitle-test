@@ -59,6 +59,7 @@ function onMessage(s,m){
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row)return;
     row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
+    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang=s.lang==='th'?'zh-CN':'th-TH';speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
   }
 }
@@ -82,9 +83,11 @@ $('start').onclick=async()=>{
     ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
     const pcm=new Pcm16(s.context.sampleRate,buffer=>{
       if(active!==s||!s.ready||ws.readyState!==WebSocket.OPEN)return;
-      if(ws.bufferedAmount>96_000){stop('网络太慢，已停麦');return;}
+      if(ws.bufferedAmount>192_000){stop('网络太慢，已停麦');return;}
       if(s.audioZero===null)s.audioZero=now()-100;
-      ws.send(buffer);
+      const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
+      for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
+      ws.send(mu.buffer);
     });
     s.input=s.context.createMediaStreamSource(mic);
     if(s.context.audioWorklet){
