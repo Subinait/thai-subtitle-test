@@ -27,6 +27,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
 for(const l of ['th','zh'])$(l).onclick=()=>{if(lang!==l){stop();lang=l;say('方向已切换，点开始');update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('stop').onclick=()=>stop();
+$('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
 const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / โควตาหมดแล้ว โปรดติดต่อ Ben แล้วรีเฟรชหน้า',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
@@ -106,5 +107,4 @@ $('start').onclick=async()=>{
 say(token?'选择语言，确认后点开始。':'请打开完整的私人邀请链接。');update();
 
 $('privacy').textContent='我知道：开启后，麦克风声音会发到阿里云中国北京识别，文字会发到现有北京翻译服务。此网页不保存历史，服务商留存未核实。请先征得在场者同意，不使用敏感材料。';
-$('privacyThai').textContent='เสียงจะถูกส่งไปยัง Alibaba Cloud ในปักกิ่ง ประเทศจีน และข้อความจะถูกส่งไปยังบริการแปลในปักกิ่ง เว็บไซต์นี้ไม่เก็บประวัติ Alibaba Cloud จะจัดเก็บข้อมูลการเรียกใช้และสัญญาว่าจะไม่ใช้ฝึกโมเดล แต่ไม่ได้ประกาศระยะเวลาเก็บ โปรดขอความยินยอมและอย่าใช้ข้อมูลที่ละเอียดอ่อน';
 disclosed=true;$('consent').disabled=false;update();
