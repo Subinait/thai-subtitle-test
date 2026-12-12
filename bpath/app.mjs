@@ -15,13 +15,12 @@ function stop(message='已停麦 / หยุดแล้ว'){
   const s=active;active=null;preview.textContent='';
   if(s){
     clearTimeout(s.timer);
-    if(s.socket){s.socket.onclose=null;s.socket.onmessage=null;
-      if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');
-      try{s.socket.close();}catch{}}
+    if(s.socket){s.socket.onclose=null;
+      if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();}catch{}
     s.stream?.getTracks().forEach(t=>t.stop());
     s.context?.close().catch(()=>{});
-    for(const row of s.rows.values())if(!row.finished)row.translation.textContent='已停止翻译';
+    setTimeout(()=>{for(const row of s.rows.values())if(!row.finished)row.translation.textContent='翻译暂不可用，已保留原文';try{s.socket?.close();}catch{}},5000);
   }
   say(message);update();
 }
@@ -107,5 +106,5 @@ $('start').onclick=async()=>{
 say(token?'选择语言，确认后点开始。':'请打开完整的私人邀请链接。');update();
 
 $('privacy').textContent='我知道：开启后，麦克风声音会发到阿里云中国北京识别，文字会发到现有北京翻译服务。此网页不保存历史，服务商留存未核实。请先征得在场者同意，不使用敏感材料。';
-$('privacyThai').textContent='เสียงจะถูกส่งไปยัง Alibaba Cloud ในปักกิ่ง ประเทศจีน และข้อความจะถูกส่งไปยังบริการแปลในปักกิ่ง โปรดขอความยินยอมและอย่าใช้ข้อมูลที่ละเอียดอ่อน';
+$('privacyThai').textContent='เสียงจะถูกส่งไปยัง Alibaba Cloud ในปักกิ่ง ประเทศจีน และข้อความจะถูกส่งไปยังบริการแปลในปักกิ่ง เว็บไซต์นี้ไม่เก็บประวัติ แต่ระยะเวลาเก็บข้อมูลของผู้ให้บริการยังไม่ได้รับการยืนยัน โปรดขอความยินยอมและอย่าใช้ข้อมูลที่ละเอียดอ่อน';
 disclosed=true;$('consent').disabled=false;update();
