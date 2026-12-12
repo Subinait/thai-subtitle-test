@@ -3,13 +3,13 @@ const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), p
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite');
 const token=/^[A-Za-z0-9_-]{32,120}$/.test(invite||'')?invite:null;
 if(location.hash)history.replaceState(null,'',location.pathname+location.search);
-let lang='th', active=null, disclosed=false;
+let lang='th', target='zh', active=null, disclosed=false;
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s){status.textContent=s;}
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
-  for(const l of ['th','zh'])$(l).setAttribute('aria-pressed',String(l===lang));
+  for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
 }
 function stop(message='已停麦 / หยุดแล้ว'){
   const s=active;active=null;preview.textContent='';
@@ -24,7 +24,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
   }
   say(message);update();
 }
-for(const l of ['th','zh'])$(l).onclick=()=>{if(lang!==l){stop();lang=l;say('方向已切换，点开始');update();}};
+for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say('方向已切换，点开始');update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
@@ -37,7 +37,7 @@ function onMessage(s,m){
   if(m.type==='ready'){
     s.ready=true;s.mock=m.mock===true;s.audioZero=null;
     if(s.captureReady)clearTimeout(s.timer);
-    say(s.mock?'仅本地功能模拟，不代表真实识别。':s.lang==='th'?'正在听泰语…':'正在听中文…');
+    say(s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…');
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
   else if(m.type==='partial'&&!s.rows.has(m.id)){preview.lang=s.lang;preview.textContent=m.text;}
@@ -46,7 +46,7 @@ function onMessage(s,m){
     preview.textContent='';
     const entry=document.createElement('article');
     const text=document.createElement('p');text.lang=s.lang;text.textContent=m.text;
-    const translation=document.createElement('p');translation.className='translated';translation.lang=s.lang==='th'?'zh':'th';
+    const translation=document.createElement('p');translation.className='translated';translation.lang=s.target;
     translation.textContent='正在翻译…';
     const timing=document.createElement('p');timing.className='timing';
     const at=now(), stamp=s.ends.get(m.id);
@@ -59,7 +59,7 @@ function onMessage(s,m){
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row)return;
     row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
-    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang=s.lang==='th'?'zh-CN':'th-TH';speechSynthesis.speak(u);}
+    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
   }
 }
@@ -67,7 +67,7 @@ $('start').onclick=async()=>{
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,context:new AC()};
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,context:new AC()};
   active=s;update();say('准备麦克风和云端连接…');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
@@ -77,7 +77,7 @@ $('start').onclick=async()=>{
     s.timer=setTimeout(()=>{if(active===s)stop('没有连上云端，麦克风已关闭');},15000);
     mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
     const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
-    ws.onopen=()=>{if(active===s)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang}));};
+    ws.onopen=()=>{if(active===s)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
     ws.onclose=()=>{if(active===s)stop('网络断开，已停麦');};
     ws.onerror=()=>{if(active===s)stop('连接失败，已停麦');};
     ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
