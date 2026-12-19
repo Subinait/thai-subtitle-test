@@ -15,3 +15,6 @@ mark{background:#fdd564;color:#102927;border-radius:4px;padding:0 2px;font-weigh
 #status{margin:.3em 0}
 body.listening main{padding-top:10px}
 body.listening .kicker,body.listening h1,body.listening #version,body.listening #consent-label,body.listening .directions{display:none}
+article.session{padding:14px}
+.src-accum{font-size:1.15rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+article.session .translated{line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
