@@ -1,13 +1,15 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-10';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-10';
-import {joinSegments} from './accumulate.mjs?v=2026.12.19-10';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-12';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-12';
+import {joinSegments} from './accumulate.mjs?v=2026.12.19-12';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
 const token=/^[A-Za-z0-9_-]{32,120}$/.test(invite||'')?invite:(/^[A-Za-z0-9_-]{32,120}$/.test(stored||'')?stored:null);
 if(token)try{localStorage.setItem('inviteToken',token);}catch{}
-if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+const NO_TOKEN_MSG='图标缺少邀请码，请用 Ben 发的完整链接在 Safari 打开后重新添加图标';
+// Keep invite in query (not hash) so Add to Home Screen captures it in the icon URL.
+if(token){const q=new URLSearchParams(location.search);if(q.get('invite')!==token||location.hash){q.set('invite',token);history.replaceState(null,'',location.pathname+'?'+q.toString());}}
 let lang='th', target='zh', active=null, disclosed=false;
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
@@ -66,7 +68,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
   }
   say(message);update();
 }
-for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say('方向已切换，点开始');update();}};
+for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
   if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
@@ -250,7 +252,7 @@ $('start').onclick=async()=>{
     if(s.ready)clearTimeout(s.timer);s.buffer?.clear();
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
 };
-say(token?'选择语言，确认后点开始。':'请打开完整的私人邀请链接。');update();
+say(token?'选择语言，确认后点开始。':NO_TOKEN_MSG);update();
 
 $('privacy').textContent='我知道：开启后，麦克风声音会发到阿里云中国北京识别，文字会发到现有北京翻译服务。此网页不保存历史，服务商留存未核实。请先征得在场者同意，不使用敏感材料。';
 disclosed=true;$('consent').disabled=false;update();
