@@ -13,11 +13,12 @@ function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
   for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
 }
+function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
 function stop(message='已停麦 / หยุดแล้ว'){
   const s=active;active=null;preview.textContent='';
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);
+    clearTimeout(s.timer);clearTimeout(s.unmuteTimer);s.speaking=0;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();}catch{}
@@ -29,6 +30,8 @@ function stop(message='已停麦 / หยุดแล้ว'){
 }
 for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say('方向已切换，点开始');update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
+$('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
+  if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);active.speaking=0;active.audioZero=null;setMicMuted(active,false);}}};
 $('stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
@@ -63,8 +66,13 @@ function onMessage(s,m){
     const row=s.rows.get(m.id);if(!row)return;
     row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
-      s.speaking=(s.speaking||0)+1; // gate mic upload while readout plays, else TTS echoes back as gibberish
-      const done=()=>{if(--s.speaking<=0)setTimeout(()=>{if(s.speaking<=0){s.speaking=0;s.audioZero=null;}},300);};
+      // Half-duplex: cancel any queued readout (only latest is spoken), mute mic track
+      // and gate upload while readout plays, else TTS echoes back as gibberish segments.
+      const gen=(s.speakGen=(s.speakGen||0)+1);
+      try{speechSynthesis.cancel();}catch{}
+      clearTimeout(s.unmuteTimer);s.speaking=1;setMicMuted(s,true);
+      const done=()=>{if(s.speakGen!==gen)return;
+        s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.speaking=0;s.audioZero=null;setMicMuted(s,false);}},800);};
       u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
   }
@@ -77,7 +85,7 @@ $('start').onclick=async()=>{
   active=s;update();say('准备麦克风和云端连接…');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
-    const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:true,autoGainControl:true}});
+    const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
     s.stream=mic;await resume;if(active!==s)return;
     s.timer=setTimeout(()=>{if(active===s)stop('没有连上云端，麦克风已关闭');},15000);
