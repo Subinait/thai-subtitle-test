@@ -1,4 +1,5 @@
 import {Pcm16} from './audio.mjs';
+import {findNumbers,numberStatus} from './numbers.mjs';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -63,6 +64,24 @@ $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
 const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / โควตาหมดแล้ว โปรดติดต่อ Ben แล้วรีเฟรชหน้า',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
+
+// Critical numbers must never pass silently: highlight numerals and badge the
+// card; red badge when source/translation values disagree (Lily review gate).
+function renderHighlighted(el,text){
+  el.textContent='';let pos=0;
+  for(const n of findNumbers(text)){
+    if(n.start>pos)el.append(document.createTextNode(text.slice(pos,n.start)));
+    const mark=document.createElement('mark');mark.textContent=n.text;el.append(mark);pos=n.end;
+  }
+  if(pos<text.length)el.append(document.createTextNode(text.slice(pos)));
+}
+function updateNumberBadge(row,dst){
+  const st=numberStatus(row.src,dst);
+  if(st==='none'){row.badge.hidden=true;return;}
+  row.badge.hidden=false;
+  row.badge.className='num-badge '+(st==='mismatch'?'num-danger':'num-warn');
+  row.badge.textContent=st==='mismatch'?'⚠ 数字不一致，请确认 / ตัวเลขไม่ตรงกัน โปรดยืนยัน':'数字请核对 / โปรดตรวจตัวเลข';
+}
 function onMessage(s,m){
   if(active!==s)return;
   if(m.type==='closed'){stop((errors[m.reason]||'连接已结束')+'，麦克风已关闭');return;}
@@ -79,7 +98,8 @@ function onMessage(s,m){
     if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){preview.textContent='';return;} // single-char filler, no information
     preview.textContent='';
     const entry=document.createElement('article');
-    const text=document.createElement('p');text.lang=s.lang;text.textContent=m.text;
+    const text=document.createElement('p');text.lang=s.lang;renderHighlighted(text,m.text);
+    const badge=document.createElement('p');badge.className='num-badge';badge.hidden=true;
     const translation=document.createElement('p');translation.className='translated';translation.lang=s.target;
     translation.textContent='正在翻译…';
     const timing=document.createElement('p');timing.className='timing';
@@ -87,12 +107,12 @@ function onMessage(s,m){
     timing.textContent=stamp?.end!=null?'音频结束估计 → 原文 '+fm(Math.max(0,at-stamp.end)):
       stamp?'收到 VAD → 原文 '+fm(at-stamp.received):'未收到可对齐的语音结束时间';
     if(s.mock)timing.textContent='本地模拟，不计真实延迟';
-    entry.append(text,translation,timing);lines.prepend(entry);
-    s.rows.set(m.id,{translation,timing,at,finished:false,src:m.text});
+    entry.append(badge,text,translation,timing);lines.prepend(entry);
+    const row={translation,timing,at,finished:false,src:m.text,badge};s.rows.set(m.id,row);updateNumberBadge(row,null);
     while(lines.children.length>30)lines.lastElementChild.remove();
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row)return;
-    row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
+    row.finished=true;if(m.type==='translation'){renderHighlighted(row.translation,m.text);updateNumberBadge(row,m.text);}else row.translation.textContent='翻译暂不可用，已保留原文';
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
       const voice=pickVoice(u.lang);if(voice)u.voice=voice;
       // Half-duplex: cancel any queued readout (only latest is spoken), mute mic track
