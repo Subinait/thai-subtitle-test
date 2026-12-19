@@ -117,6 +117,16 @@ function appendDst(s,seg){
   renderHighlighted(s.bubble.translation,s.dstText);
   updateNumberBadge(s);
 }
+// Live partial inside the bubble (grey, like dictation): words grow while
+// speaking; final replaces it via accumulated srcText.
+function renderPartial(s,text){
+  const bubble=ensureBubble(s);
+  renderHighlighted(bubble.text,s.srcText);
+  if(text){const span=document.createElement('span');span.className='partial-live';
+    span.textContent=(s.srcText&&!/\s$/.test(s.srcText)&&s.lang==='en'?' ':'')+text;
+    bubble.text.append(span);}
+  scrollLatest(nearBottom());
+}
 function onMessage(s,m){
   if(active!==s)return;
   if(m.type==='closed'){stop((errors[m.reason]||'连接已结束')+'，麦克风已关闭');return;}
@@ -133,12 +143,11 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text)){preview.lang=s.lang;preview.textContent=m.text;}}
+  else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text))renderPartial(s,m.text);}
   else if(m.type==='asr-failed'){preview.textContent='这句没识别出来，请再说一次。';}
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
-    if(isEcho(s,m.text)){preview.textContent='';return;}
-    if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){preview.textContent='';return;} // single-char filler, no information
-    preview.textContent='';
+    if(isEcho(s,m.text)){if(s.bubble)renderPartial(s,'');return;}
+    if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){if(s.bubble)renderPartial(s,'');return;} // single-char filler, no information
     const stick=nearBottom();
     const bubble=ensureBubble(s);
     s.srcText=joinSegments(s.srcText,m.text);

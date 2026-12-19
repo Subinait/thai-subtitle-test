@@ -18,3 +18,4 @@ body.listening .kicker,body.listening h1,body.listening #version,body.listening 
 article.session{padding:14px}
 .src-accum{font-size:1.15rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 article.session .translated{line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.partial-live{color:#8fb8ab;opacity:.75}
