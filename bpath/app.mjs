@@ -1,8 +1,8 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-15';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-15';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-15';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.19-15';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-16';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-16';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-16';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.19-16';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -43,7 +43,7 @@ function scheduleReconnect(s,reason){
   s.ready=false;clearTimeout(s.rotateTimer);clearTimeout(s.timer);
   if(s.socket){s.socket.onclose=null;s.socket.onerror=null;try{s.socket.close();}catch{}}
   if(s.pending>0&&s.bubble){for(const row of s.rows.values())row.finished=true;
-    s.pending=0;appendDst(s,'（连接中断，上一句译文未出，原文已保留）');}
+    s.pending=0;s.dstPreview='';appendDst(s,'（连接中断，上一句译文未出，原文已保留）');}
   say('连接中断，正在自动重连…（第 '+s.reconnector.attempts+' 次）麦克风保持开启，请继续说话');
   s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;connect(s);},delay);
 }
@@ -117,7 +117,7 @@ $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
   if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
-$('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.pending=0;}};
+$('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
 const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / โควตาหมดแล้ว โปรดติดต่อ Ben แล้วรีเฟรชหน้า',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
@@ -158,9 +158,24 @@ function ensureBubble(s){
   s.bubble={entry,badge,text,translation,timing};
   return s.bubble;
 }
+// Translation area = confirmed translations + grey preview of the sentence
+// still being spoken (backend translation-partial, v16) + pending indicator.
+// Preview is display-only: never spoken, never counted for number badge.
+function renderDst(s){
+  if(!s.bubble)return;
+  const el=s.bubble.translation;
+  renderHighlighted(el,s.dstText);
+  const sep=s.dstText&&!/\s$/.test(s.dstText)&&s.target==='en'?' ':'';
+  if(s.dstPreview){const span=document.createElement('span');span.className='partial-live';
+    span.textContent=sep+s.dstPreview;el.append(span);}
+  else if(s.pending>0){const span=document.createElement('span');span.className='partial-live';
+    span.textContent=sep+'正在翻译…';el.append(span);}
+  else if(!s.dstText)el.textContent='正在翻译…';
+}
 function appendDst(s,seg){
   s.dstText=joinSegments(s.dstText,seg);
-  renderHighlighted(s.bubble.translation,s.dstText);
+  s.dstPreview='';
+  renderDst(s);
   updateNumberBadge(s);
 }
 // Live partial inside the bubble (grey, like dictation): words grow while
@@ -208,11 +223,11 @@ function onMessage(s,m){
     // Roll to a fresh box at ~one screen (300 chars or 60% viewport height),
     if(s.srcText.length>300||s.dstText.length>300||
        (s.bubble&&s.bubble.entry.offsetHeight>lines.clientHeight*0.6&&s.srcText.length>80))
-      {s.bubble=null;s.srcText='';s.dstText='';}
+      {s.bubble=null;s.srcText='';s.dstText='';s.dstPreview='';}
     const bubble=ensureBubble(s);
     s.srcText=joinSegments(s.srcText,clean);
     renderHighlighted(bubble.text,s.srcText);
-    s.pending=(s.pending||0)+1;
+    s.pending=(s.pending||0)+1;renderDst(s);
     const at=now(), stamp=s.ends.get(m.id);
     s.timingBase=stamp?.end!=null?'音频结束估计 → 原文 '+fm(Math.max(0,at-stamp.end)):
       stamp?'收到 VAD → 原文 '+fm(at-stamp.received):'未收到可对齐的语音结束时间';
@@ -220,6 +235,11 @@ function onMessage(s,m){
     bubble.timing.textContent=s.timingBase;
     const row={at,finished:false,src:clean};s.rows.set(m.id,row);updateNumberBadge(s);
     scrollLatest(true);
+  }else if(m.type==='translation-partial'&&m.text){
+    // Grey preview while the speaker is still talking; the confirmed
+    // translation for this sentence replaces it (appendDst clears preview).
+    if(s.rows.get(m.id)?.finished)return;
+    ensureBubble(s);s.dstPreview=capSegment(m.text);renderDst(s);scrollLatest();
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
@@ -257,7 +277,7 @@ $('start').onclick=async()=>{
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false,reconnector:new Reconnector(),gen:0};
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',dstPreview:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false,reconnector:new Reconnector(),gen:0};
   active=s;followLatest=true;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
