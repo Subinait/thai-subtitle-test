@@ -1,7 +1,8 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-14';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-14';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-14';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-15';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-15';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-15';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.19-15';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -21,11 +22,41 @@ const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。'
 const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
-  for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
+for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
   // While listening, fold controls into a compact bar so subtitles fill the screen.
   document.body.classList.toggle('listening',!!active);
   $('compact').hidden=!active;
   $('compact-dir').textContent=DIR_LABEL[lang+'-'+target]||'';
+}
+// Auto-reconnect: provider/session failures keep the mic capturing (frames
+// ring-buffer and replay on ready) instead of stopping. Only repeated
+// failure gives up with a loud manual-restart prompt.
+function scheduleReconnect(s,reason){
+  if(active!==s||s.dead||s.reconnectTimer)return;
+  const delay=s.reconnector.plan(reason);
+  if(delay===null){
+    if(reason==='invite_required'||reason==='limit_reached')
+      stop('⚠ '+(errors[reason]||'连接已结束')+'，麦克风已关闭。',true);
+    else stop('⚠ 自动重连多次失败，麦克风已关闭。请检查网络后点「开始」重新连接。',true);
+    return;
+  }
+  s.ready=false;clearTimeout(s.rotateTimer);clearTimeout(s.timer);
+  if(s.socket){s.socket.onclose=null;s.socket.onerror=null;try{s.socket.close();}catch{}}
+  if(s.pending>0&&s.bubble){for(const row of s.rows.values())row.finished=true;
+    s.pending=0;appendDst(s,'（连接中断，上一句译文未出，原文已保留）');}
+  say('连接中断，正在自动重连…（第 '+s.reconnector.attempts+' 次）麦克风保持开启，请继续说话');
+  s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;connect(s);},delay);
+}
+function connect(s){
+  if(active!==s||s.dead)return;
+  const gen=++s.gen;s.ready=false;
+  const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
+  ws.onopen=()=>{if(active===s&&s.gen===gen)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
+  ws.onclose=()=>{if(active===s&&s.gen===gen)scheduleReconnect(s,'ws_close');};
+  ws.onerror=()=>{if(active===s&&s.gen===gen)scheduleReconnect(s,'ws_error');};
+  ws.onmessage=e=>{if(s.gen!==gen)return;try{onMessage(s,JSON.parse(e.data));}catch{}};
+  clearTimeout(s.timer);
+  s.timer=setTimeout(()=>{if(active===s&&s.gen===gen&&!s.ready)scheduleReconnect(s,'ready_timeout');},15000);
 }
 // Follow-latest: new subtitles always roll into view; user scroll-up pauses
 // follow for 6s, then it resumes. Old near-bottom-only logic froze once a
@@ -68,6 +99,7 @@ function isEcho(s,text){
 }
 function stop(message='已停麦 / หยุดแล้ว',alert=false){
   const s=active;active=null;preview.textContent='';
+  if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
   if(s){
     clearTimeout(s.timer);clearInterval(s.watchdog);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
@@ -143,10 +175,15 @@ function renderPartial(s,text){
 }
 function onMessage(s,m){
   if(active!==s)return;
-  if(m.type==='closed'){stop('⚠ '+(errors[m.reason]||'连接已结束')+'，麦克风已关闭。请点「开始」重新连接。',true);return;}
+  if(m.type==='closed'){scheduleReconnect(s,m.reason||'provider_closed');return;}
   if(m.type==='ready'){
-    s.ready=true;s.mock=m.mock===true;
-    if(s.captureReady)clearTimeout(s.timer);s.buffer?.clear();
+    s.ready=true;s.mock=m.mock===true;s.reconnector.reset();
+    clearTimeout(s.rotateTimer);
+    s.rotateTimer=setTimeout(()=>{if(active!==s||s.dead||!s.ready)return;
+      s.ready=false;say('连接刷新中，正在自动重连…麦克风保持开启，请继续说话');
+      if(s.socket){s.socket.onclose=null;s.socket.onerror=null;try{s.socket.close();}catch{}}
+      s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;connect(s);},1000);},ROTATE_MS);
+    if(s.captureReady)clearTimeout(s.timer); // keep buffered frames: drained+replayed below (reconnect must not drop speech)
     // Replay audio captured while connecting, in order, before live frames.
     // audioZero backdated by buffered duration so latency stays honest.
     const frames=s.buffer?s.buffer.drain():[];
@@ -220,28 +257,24 @@ $('start').onclick=async()=>{
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false};
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false,reconnector:new Reconnector(),gen:0};
   active=s;followLatest=true;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
     // Connect in parallel with mic permission so ASR is ready sooner;
     // frames captured before 'ready' are ring-buffered, not dropped.
-    const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
-    ws.onopen=()=>{if(active===s)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
-    ws.onclose=()=>{if(active===s)stop('⚠ 网络断开，已停麦。请检查网络后点「开始」重新连接。',true);};
-    ws.onerror=()=>{if(active===s)stop('⚠ 连接失败，已停麦。请检查网络后点「开始」重试。',true);};
-    ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
+    connect(s);
     const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
     s.stream=mic;await resume;if(active!==s)return;
-    s.timer=setTimeout(()=>{if(active===s)stop('⚠ 没有连上云端，麦克风已关闭。请检查网络后点「开始」重试。',true);},15000);
     mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
     const pcm=new Pcm16(s.context.sampleRate,buffer=>{
       if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
       const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
       for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
-      if(!s.ready||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
-      if(ws.bufferedAmount>192_000){stop('⚠ 网络太慢，已停麦。网络好一点后点「开始」重新连接。',true);return;}
+      const ws=s.socket;
+      if(!s.ready||!ws||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
+      if(ws.bufferedAmount>192_000){scheduleReconnect(s,'network_slow');return;}
       if(s.audioZero===null)s.audioZero=now()-100;
       ws.send(mu.buffer);
     });
