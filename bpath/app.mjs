@@ -1,7 +1,7 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-12';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-12';
-import {joinSegments} from './accumulate.mjs?v=2026.12.19-12';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-13';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-13';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-13';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -11,6 +11,9 @@ const NO_TOKEN_MSG='图标缺少邀请码，请用 Ben 发的完整链接在 Saf
 // Keep invite in query (not hash) so Add to Home Screen captures it in the icon URL.
 if(token){const q=new URLSearchParams(location.search);if(q.get('invite')!==token||location.hash){q.set('invite',token);history.replaceState(null,'',location.pathname+'?'+q.toString());}}
 let lang='th', target='zh', active=null, disclosed=false;
+// Readout defaults OFF on every open (echo risk with speaker); iOS may restore
+// form state in standalone mode, so force-uncheck on load and pageshow.
+const forceSpeakOff=()=>{try{$('speak').checked=false;}catch{}};forceSpeakOff();window.addEventListener('pageshow',forceSpeakOff);
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s){status.textContent=s;}
@@ -50,6 +53,7 @@ const scriptOf=t=>/[\u0e00-\u0e7f]/.test(t)?'th':/[\u4e00-\u9fff]/.test(t)?'zh':
 // the segment resembles the readout/recent source or is in the readout's language.
 function isEcho(s,text){
   const r=s.readout;if(!r||now()>r.until)return false;
+  if(isRepetitive(text))return true; // echo-driven hallucination signature
   if(similar(text,r.text)||similar(text,r.src))return true;
   const sc=scriptOf(text);
   return sc!==null&&sc===s.target&&sc!==s.lang&&norm(text).length<=Math.max(12,norm(r.text).length);
@@ -145,14 +149,21 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text))renderPartial(s,m.text);}
+  else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text))renderPartial(s,capSegment(m.text));}
   else if(m.type==='asr-failed'){preview.textContent='这句没识别出来，请再说一次。';}
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
     if(isEcho(s,m.text)){if(s.bubble)renderPartial(s,'');return;}
     if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){if(s.bubble)renderPartial(s,'');return;} // single-char filler, no information
     const stick=nearBottom();
+    const clean=capSegment(m.text);
+    // Same final repeated back-to-back (echo loop) adds nothing; skip it and
+    // its translation row so the box cannot fill with copies.
+    if(s.lastFinal&&norm(clean)===s.lastFinal){if(s.bubble)renderPartial(s,'');return;}
+    s.lastFinal=norm(clean);
+    // Cap one box: past ~700 chars start a fresh box below, old stays readable.
+    if(s.srcText.length>700){s.bubble=null;s.srcText='';s.dstText='';}
     const bubble=ensureBubble(s);
-    s.srcText=joinSegments(s.srcText,m.text);
+    s.srcText=joinSegments(s.srcText,clean);
     renderHighlighted(bubble.text,s.srcText);
     s.pending=(s.pending||0)+1;
     const at=now(), stamp=s.ends.get(m.id);
@@ -160,14 +171,14 @@ function onMessage(s,m){
       stamp?'收到 VAD → 原文 '+fm(at-stamp.received):'未收到可对齐的语音结束时间';
     if(s.mock)s.timingBase='本地模拟，不计真实延迟';
     bubble.timing.textContent=s.timingBase;
-    const row={at,finished:false,src:m.text};s.rows.set(m.id,row);updateNumberBadge(s);
+    const row={at,finished:false,src:clean};s.rows.set(m.id,row);updateNumberBadge(s);
     scrollLatest(stick);
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
     const stick=nearBottom();
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
-    if(m.type==='translation')appendDst(s,m.text);
-    else appendDst(s,'（翻译暂不可用，已保留原文）');
+    if(m.type==='translation')appendDst(s,capSegment(m.text));
+    else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）');
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
       const voice=pickVoice(u.lang);if(voice)u.voice=voice;
       // Half-duplex: cancel any queued readout (only latest is spoken), mute mic track
@@ -183,14 +194,14 @@ function onMessage(s,m){
       // 240ms/char + 1500ms tail gated ~9s for one short Thai sentence and
       // swallowed the user's next utterances. Normal onend: unmute +600ms.
       const rate={th:80,zh:190,en:65}[s.target]||90;
-      const start=now(), est=Math.min(4500,Math.max(700,300+norm(m.text).length*rate));
-      s.readout={text:m.text,src:row.src||'',until:start+est+1600};
+      const start=now(), est=Math.min(15000,Math.max(700,300+norm(m.text).length*rate));
+      s.readout={text:m.text,src:row.src||'',until:start+est+3500};
       let finished=false;
       const done=()=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
         const unmuteAt=Math.max(now(),start+est)+600;
-        if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+1000);
+        if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
         s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.speaking=0;s.audioZero=null;setMicMuted(s,false);say(listeningText(s));}},Math.max(0,unmuteAt-now()));};
-      s.speakFallback=setTimeout(done,est+2000);
+      s.speakFallback=setTimeout(done,est+3000);
       u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation'&&s.bubble)s.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
     scrollLatest(stick);

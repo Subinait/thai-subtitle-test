@@ -16,3 +16,47 @@ export function joinSegments(existing, segment){
     ||/[.!?]$/.test(cur)&&/^[A-Za-z]/.test(seg);
   return cur+(needSpace?' ':'')+seg;
 }
+
+// ASR hallucination guard (2026-12-19 field failure): under echo/noise the
+// recognizer emitted one Thai phrase repeated ~50x in a single final,
+// filling the screen and breaking translation. Collapse consecutive repeats
+// of the same word-group down to one copy plus an ellipsis marker.
+export function collapseRepeats(text){
+  let t=(text||'').trim();
+  if(t.length<24)return t;
+  // Word-group repeats (Thai/English have spaces): find a run where the same
+  // k-word group repeats 3+ times consecutively, keep one group.
+  const words=t.split(/\s+/);
+  if(words.length>=9){
+    const out=[];let i=0;
+    while(i<words.length){
+      let collapsed=false;
+      for(let k=1;k<=6&&i+3*k<=words.length;k++){
+        const group=words.slice(i,i+k).join(' ');
+        let reps=1;
+        while(i+(reps+1)*k<=words.length&&words.slice(i+reps*k,i+(reps+1)*k).join(' ')===group)reps++;
+        if(reps>=3){out.push(group,'…');i+=reps*k;collapsed=true;break;}
+      }
+      if(!collapsed){out.push(words[i]);i++;}
+    }
+    t=out.join(' ');
+  }
+  // Character-level repeats with no spaces (Chinese / spaceless Thai runs).
+  t=t.replace(/(.{4,40}?)(?:\s*\1){2,}/g,'$1 …');
+  return t;
+}
+
+// True when text is mostly the same phrase repeated (hallucination signature),
+// judged by how much collapsing shrinks it.
+export function isRepetitive(text){
+  const t=(text||'').trim();
+  if(t.length<60)return false;
+  return collapseRepeats(t).length<t.length*0.45;
+}
+
+// Hard cap for one displayed segment so a runaway final cannot fill the screen.
+export const SEGMENT_CAP=320;
+export function capSegment(text){
+  const t=collapseRepeats(text);
+  return t.length>SEGMENT_CAP?t.slice(0,SEGMENT_CAP)+'…':t;
+}
