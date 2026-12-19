@@ -14,6 +14,13 @@ function update(){
   for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
 }
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
+// Prefer a native voice matching the readout language; refresh when voices load.
+let voices=[];
+function loadVoices(){try{voices=speechSynthesis.getVoices()||[];}catch{voices=[];}}
+if(window.speechSynthesis){loadVoices();speechSynthesis.addEventListener?.('voiceschanged',loadVoices);}
+function pickVoice(lang){if(!voices.length)loadVoices();
+  const normLang=v=>(v.lang||'').replace('_','-').toLowerCase(), want=lang.toLowerCase();
+  return voices.find(v=>normLang(v)===want)||voices.find(v=>normLang(v).startsWith(want.split('-')[0]+'-'))||null;}
 const norm=t=>(t||'').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function lev(a,b){const m=a.length,n=b.length;if(!m||!n)return Math.max(m,n);
   let prev=Array.from({length:n+1},(_,j)=>j);
@@ -39,7 +46,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
     clearTimeout(s.timer);clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
-    try{s.input?.disconnect();s.node?.disconnect();}catch{}
+    try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
     s.stream?.getTracks().forEach(t=>t.stop());
     s.context?.close().catch(()=>{});
     setTimeout(()=>{for(const row of s.rows.values())if(!row.finished)row.translation.textContent='翻译暂不可用，已保留原文';try{s.socket?.close();}catch{}},5000);
@@ -85,6 +92,7 @@ function onMessage(s,m){
     const row=s.rows.get(m.id);if(!row)return;
     row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
+      const voice=pickVoice(u.lang);if(voice)u.voice=voice;
       // Half-duplex: cancel any queued readout (only latest is spoken), mute mic track
       // and gate upload while readout plays, else TTS echoes back as gibberish segments.
       const gen=(s.speakGen=(s.speakGen||0)+1);
@@ -149,7 +157,11 @@ $('start').onclick=async()=>{
       s.node=s.context.createScriptProcessor(2048,1,1);
       s.node.onaudioprocess=e=>{e.outputBuffer.getChannelData(0).fill(0);pushGated(e.inputBuffer.getChannelData(0));};
     }
-    s.input.connect(s.node);s.node.connect(s.context.destination);
+    // Node must reach destination for the processor to run, but mic audio must
+    // never play back through speakers: route via zero gain (worklet/script
+    // outputs are also zero-filled; this is belt-and-braces against monitor echo).
+    s.sink=s.context.createGain();s.sink.gain.value=0;
+    s.input.connect(s.node);s.node.connect(s.sink);s.sink.connect(s.context.destination);
     s.captureReady=true;
     if(s.ready)clearTimeout(s.timer);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
