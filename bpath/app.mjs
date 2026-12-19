@@ -9,6 +9,7 @@ let lang='th', target='zh', active=null, disclosed=false;
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s){status.textContent=s;}
+const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
   for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
@@ -30,7 +31,7 @@ function similar(a,b){a=norm(a);b=norm(b);if(a.length<2||b.length<2)return false
   if(a.includes(b)||b.includes(a))return true;
   return 1-lev(a,b)/Math.max(a.length,b.length)>=0.6;}
 const scriptOf=t=>/[\u0e00-\u0e7f]/.test(t)?'th':/[\u4e00-\u9fff]/.test(t)?'zh':/[a-z]/i.test(t)?'en':null;
-// Echo fragments arrive while readout plays or within 2s after it ends (server VAD
+// Echo fragments arrive while readout plays or within 1s after the gate lifts (server VAD
 // splices residual readout audio). Suppress only inside that window, and only when
 // the segment resembles the readout/recent source or is in the readout's language.
 function isEcho(s,text){
@@ -56,7 +57,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
 for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say('方向已切换，点开始');update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
-  if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);}}};
+  if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
 $('stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
@@ -68,13 +69,14 @@ function onMessage(s,m){
   if(m.type==='ready'){
     s.ready=true;s.mock=m.mock===true;s.audioZero=null;
     if(s.captureReady)clearTimeout(s.timer);
-    say(s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…');
+    say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
   else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text)){preview.lang=s.lang;preview.textContent=m.text;}}
   else if(m.type==='asr-failed'){preview.textContent='这句没识别出来，请再说一次。';}
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
     if(isEcho(s,m.text)){preview.textContent='';return;}
+    if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){preview.textContent='';return;} // single-char filler, no information
     preview.textContent='';
     const entry=document.createElement('article');
     const text=document.createElement('p');text.lang=s.lang;text.textContent=m.text;
@@ -99,16 +101,21 @@ function onMessage(s,m){
       try{speechSynthesis.cancel();}catch{}
       clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
       s.speaking=1;setMicMuted(s,true);s.pcm?.reset();
-      // Chrome may fire onend before the voice actually finishes, or never;
-      // enforce a minimum gate from estimated readout duration either way.
-      const start=now(), est=Math.max(900,norm(m.text).length*240+500);
-      s.readout={text:m.text,src:row.src||'',until:start+est+2000};
+      say('朗读中，请稍等… / กำลังอ่าน…');
+      // Chrome may fire onend before the voice actually finishes, or never.
+      // Estimate is only a floor against early onend, capped: per-char rates
+      // near real TTS speed (th ~80ms, zh ~190ms, en ~65ms). The old flat
+      // 240ms/char + 1500ms tail gated ~9s for one short Thai sentence and
+      // swallowed the user's next utterances. Normal onend: unmute +600ms.
+      const rate={th:80,zh:190,en:65}[s.target]||90;
+      const start=now(), est=Math.min(4500,Math.max(700,300+norm(m.text).length*rate));
+      s.readout={text:m.text,src:row.src||'',until:start+est+1600};
       let finished=false;
       const done=()=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
-        const unmuteAt=Math.max(now(),start+est)+1500;
-        if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+500);
-        s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.speaking=0;s.audioZero=null;setMicMuted(s,false);}},Math.max(0,unmuteAt-now()));};
-      s.speakFallback=setTimeout(done,est+3000);
+        const unmuteAt=Math.max(now(),start+est)+600;
+        if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+1000);
+        s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.speaking=0;s.audioZero=null;setMicMuted(s,false);say(listeningText(s));}},Math.max(0,unmuteAt-now()));};
+      s.speakFallback=setTimeout(done,est+2000);
       u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
   }
