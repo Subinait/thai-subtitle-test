@@ -15,6 +15,7 @@ function update(){
 }
 function stop(message='已停麦 / หยุดแล้ว'){
   const s=active;active=null;preview.textContent='';
+  try{speechSynthesis.cancel();}catch{}
   if(s){
     clearTimeout(s.timer);
     if(s.socket){s.socket.onclose=null;
@@ -61,7 +62,10 @@ function onMessage(s,m){
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row)return;
     row.finished=true;row.translation.textContent=m.type==='translation'?m.text:'翻译暂不可用，已保留原文';
-    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];speechSynthesis.speak(u);}
+    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
+      s.speaking=(s.speaking||0)+1; // gate mic upload while readout plays, else TTS echoes back as gibberish
+      const done=()=>{if(--s.speaking<=0)setTimeout(()=>{if(s.speaking<=0){s.speaking=0;s.audioZero=null;}},300);};
+      u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
   }
 }
@@ -84,7 +88,7 @@ $('start').onclick=async()=>{
     ws.onerror=()=>{if(active===s)stop('连接失败，已停麦');};
     ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
     const pcm=new Pcm16(s.context.sampleRate,buffer=>{
-      if(active!==s||!s.ready||ws.readyState!==WebSocket.OPEN)return;
+      if(active!==s||!s.ready||s.speaking>0||ws.readyState!==WebSocket.OPEN)return;
       if(ws.bufferedAmount>192_000){stop('网络太慢，已停麦');return;}
       if(s.audioZero===null)s.audioZero=now()-100;
       const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
