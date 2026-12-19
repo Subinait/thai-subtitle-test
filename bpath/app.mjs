@@ -1,7 +1,7 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-13';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-13';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-13';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-14';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-14';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-14';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -16,7 +16,7 @@ let lang='th', target='zh', active=null, disclosed=false;
 const forceSpeakOff=()=>{try{$('speak').checked=false;}catch{}};forceSpeakOff();window.addEventListener('pageshow',forceSpeakOff);
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
-function say(s){status.textContent=s;}
+function say(s,alert=false){status.textContent=s;status.classList.toggle('alert',alert);}
 const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
 const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语'};
 function update(){
@@ -27,10 +27,18 @@ function update(){
   $('compact').hidden=!active;
   $('compact-dir').textContent=DIR_LABEL[lang+'-'+target]||'';
 }
-// Chronological order top-to-bottom; auto-scroll only when already near bottom,
-// so manually scrolling up to re-read is never yanked back down.
-const nearBottom=()=>lines.scrollHeight-lines.scrollTop-lines.clientHeight<140;
-function scrollLatest(stick){if(stick)requestAnimationFrame(()=>{lines.scrollTop=lines.scrollHeight;});}
+// Follow-latest: new subtitles always roll into view; user scroll-up pauses
+// follow for 6s, then it resumes. Old near-bottom-only logic froze once a
+let followLatest=true,followTimer=null,programmaticScroll=false;
+const nearBottom=()=>lines.scrollHeight-lines.scrollTop-lines.clientHeight<80;
+lines.addEventListener('scroll',()=>{if(programmaticScroll)return;
+  if(nearBottom()){followLatest=true;clearTimeout(followTimer);}
+  else{followLatest=false;clearTimeout(followTimer);
+    followTimer=setTimeout(()=>{followLatest=true;scrollLatest(true);},6000);}},{passive:true});
+function scrollLatest(force=false){if(!force&&!followLatest)return;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{programmaticScroll=true;
+    lines.scrollTop=lines.scrollHeight;
+    requestAnimationFrame(()=>{programmaticScroll=false;});}));}
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
 // Prefer a native voice matching the readout language; refresh when voices load.
 let voices=[];
@@ -58,11 +66,11 @@ function isEcho(s,text){
   const sc=scriptOf(text);
   return sc!==null&&sc===s.target&&sc!==s.lang&&norm(text).length<=Math.max(12,norm(r.text).length);
 }
-function stop(message='已停麦 / หยุดแล้ว'){
+function stop(message='已停麦 / หยุดแล้ว',alert=false){
   const s=active;active=null;preview.textContent='';
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
+    clearTimeout(s.timer);clearInterval(s.watchdog);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
@@ -70,7 +78,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
     s.context?.close().catch(()=>{});
     setTimeout(()=>{let lost=false;for(const row of s.rows.values())if(!row.finished){row.finished=true;lost=true;}if(lost&&s.bubble){s.pending=0;appendDst(s,'（部分翻译暂不可用，已保留原文）');}try{s.socket?.close();}catch{}},5000);
   }
-  say(message);update();
+  say(message,alert);update();
 }
 for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
@@ -131,11 +139,11 @@ function renderPartial(s,text){
   if(text){const span=document.createElement('span');span.className='partial-live';
     span.textContent=(s.srcText&&!/\s$/.test(s.srcText)&&s.lang==='en'?' ':'')+text;
     bubble.text.append(span);}
-  scrollLatest(nearBottom());
+  scrollLatest();
 }
 function onMessage(s,m){
   if(active!==s)return;
-  if(m.type==='closed'){stop((errors[m.reason]||'连接已结束')+'，麦克风已关闭');return;}
+  if(m.type==='closed'){stop('⚠ '+(errors[m.reason]||'连接已结束')+'，麦克风已关闭。请点「开始」重新连接。',true);return;}
   if(m.type==='ready'){
     s.ready=true;s.mock=m.mock===true;
     if(s.captureReady)clearTimeout(s.timer);s.buffer?.clear();
@@ -149,19 +157,21 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){if(!isEcho(s,m.text))renderPartial(s,capSegment(m.text));}
+  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;if(!isEcho(s,m.text))renderPartial(s,capSegment(m.text));}
   else if(m.type==='asr-failed'){preview.textContent='这句没识别出来，请再说一次。';}
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
     if(isEcho(s,m.text)){if(s.bubble)renderPartial(s,'');return;}
     if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){if(s.bubble)renderPartial(s,'');return;} // single-char filler, no information
-    const stick=nearBottom();
+    s.lastSpeechAt=now();s.warnedSilence=false;
     const clean=capSegment(m.text);
     // Same final repeated back-to-back (echo loop) adds nothing; skip it and
     // its translation row so the box cannot fill with copies.
     if(s.lastFinal&&norm(clean)===s.lastFinal){if(s.bubble)renderPartial(s,'');return;}
     s.lastFinal=norm(clean);
-    // Cap one box: past ~700 chars start a fresh box below, old stays readable.
-    if(s.srcText.length>700){s.bubble=null;s.srcText='';s.dstText='';}
+    // Roll to a fresh box at ~one screen (300 chars or 60% viewport height),
+    if(s.srcText.length>300||s.dstText.length>300||
+       (s.bubble&&s.bubble.entry.offsetHeight>lines.clientHeight*0.6&&s.srcText.length>80))
+      {s.bubble=null;s.srcText='';s.dstText='';}
     const bubble=ensureBubble(s);
     s.srcText=joinSegments(s.srcText,clean);
     renderHighlighted(bubble.text,s.srcText);
@@ -172,10 +182,9 @@ function onMessage(s,m){
     if(s.mock)s.timingBase='本地模拟，不计真实延迟';
     bubble.timing.textContent=s.timingBase;
     const row={at,finished:false,src:clean};s.rows.set(m.id,row);updateNumberBadge(s);
-    scrollLatest(stick);
+    scrollLatest(true);
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
-    const stick=nearBottom();
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
     if(m.type==='translation')appendDst(s,capSegment(m.text));
     else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）');
@@ -204,35 +213,35 @@ function onMessage(s,m){
       s.speakFallback=setTimeout(done,est+3000);
       u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation'&&s.bubble)s.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
-    scrollLatest(stick);
+    scrollLatest(true);
   }
 }
 $('start').onclick=async()=>{
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',pending:0,timingBase:''};
-  active=s;update();say('连接中，请稍等…可先说话，首句不会丢');
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false};
+  active=s;followLatest=true;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
     // Connect in parallel with mic permission so ASR is ready sooner;
     // frames captured before 'ready' are ring-buffered, not dropped.
     const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
     ws.onopen=()=>{if(active===s)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
-    ws.onclose=()=>{if(active===s)stop('网络断开，已停麦');};
-    ws.onerror=()=>{if(active===s)stop('连接失败，已停麦');};
+    ws.onclose=()=>{if(active===s)stop('⚠ 网络断开，已停麦。请检查网络后点「开始」重新连接。',true);};
+    ws.onerror=()=>{if(active===s)stop('⚠ 连接失败，已停麦。请检查网络后点「开始」重试。',true);};
     ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
     const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
     s.stream=mic;await resume;if(active!==s)return;
-    s.timer=setTimeout(()=>{if(active===s)stop('没有连上云端，麦克风已关闭');},15000);
+    s.timer=setTimeout(()=>{if(active===s)stop('⚠ 没有连上云端，麦克风已关闭。请检查网络后点「开始」重试。',true);},15000);
     mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
     const pcm=new Pcm16(s.context.sampleRate,buffer=>{
       if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
       const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
       for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
       if(!s.ready||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
-      if(ws.bufferedAmount>192_000){stop('网络太慢，已停麦');return;}
+      if(ws.bufferedAmount>192_000){stop('⚠ 网络太慢，已停麦。网络好一点后点「开始」重新连接。',true);return;}
       if(s.audioZero===null)s.audioZero=now()-100;
       ws.send(mu.buffer);
     });
@@ -261,6 +270,9 @@ $('start').onclick=async()=>{
     s.input.connect(s.node);s.node.connect(s.sink);s.sink.connect(s.context.destination);
     s.captureReady=true;
     if(s.ready)clearTimeout(s.timer);s.buffer?.clear();
+    s.watchdog=setInterval(()=>{if(active!==s||!s.ready)return;
+      if(now()-s.lastSpeechAt>60000&&!s.warnedSilence){s.warnedSilence=true;
+        say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
 };
 say(token?'选择语言，确认后点开始。':NO_TOKEN_MSG);update();

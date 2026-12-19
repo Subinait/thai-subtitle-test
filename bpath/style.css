@@ -19,3 +19,5 @@ article.session{padding:14px}
 .src-accum{font-size:1.15rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 article.session .translated{line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
 .partial-live{color:#8fb8ab;opacity:.75}
+
+#status.alert{font-size:1.25rem;font-weight:800;line-height:1.4;background:#fdd564;color:#102927;border-radius:12px;padding:12px}
