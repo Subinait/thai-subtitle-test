@@ -1,5 +1,6 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-8';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-9';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.19-9';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -54,7 +55,7 @@ function stop(message='已停麦 / หยุดแล้ว'){
   const s=active;active=null;preview.textContent='';
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
+    clearTimeout(s.timer);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
@@ -95,8 +96,15 @@ function onMessage(s,m){
   if(active!==s)return;
   if(m.type==='closed'){stop((errors[m.reason]||'连接已结束')+'，麦克风已关闭');return;}
   if(m.type==='ready'){
-    s.ready=true;s.mock=m.mock===true;s.audioZero=null;
-    if(s.captureReady)clearTimeout(s.timer);
+    s.ready=true;s.mock=m.mock===true;
+    if(s.captureReady)clearTimeout(s.timer);s.buffer?.clear();
+    // Replay audio captured while connecting, in order, before live frames.
+    // audioZero backdated by buffered duration so latency stays honest.
+    const frames=s.buffer?s.buffer.drain():[];
+    if(frames.length&&s.socket?.readyState===WebSocket.OPEN){
+      s.audioZero=now()-frames.length*100;
+      for(const f of frames)s.socket.send(f);
+    }else s.audioZero=null;
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
@@ -157,26 +165,29 @@ $('start').onclick=async()=>{
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,context:new AC()};
-  active=s;update();say('准备麦克风和云端连接…');
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC()};
+  active=s;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
     const resume=s.context.resume();resume.catch(()=>{});
-    const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-    if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
-    s.stream=mic;await resume;if(active!==s)return;
-    s.timer=setTimeout(()=>{if(active===s)stop('没有连上云端，麦克风已关闭');},15000);
-    mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
+    // Connect in parallel with mic permission so ASR is ready sooner;
+    // frames captured before 'ready' are ring-buffered, not dropped.
     const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
     ws.onopen=()=>{if(active===s)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
     ws.onclose=()=>{if(active===s)stop('网络断开，已停麦');};
     ws.onerror=()=>{if(active===s)stop('连接失败，已停麦');};
     ws.onmessage=e=>{try{onMessage(s,JSON.parse(e.data));}catch{}};
+    const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
+    s.stream=mic;await resume;if(active!==s)return;
+    s.timer=setTimeout(()=>{if(active===s)stop('没有连上云端，麦克风已关闭');},15000);
+    mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
     const pcm=new Pcm16(s.context.sampleRate,buffer=>{
-      if(active!==s||!s.ready||s.speaking>0||ws.readyState!==WebSocket.OPEN)return;
-      if(ws.bufferedAmount>192_000){stop('网络太慢，已停麦');return;}
-      if(s.audioZero===null)s.audioZero=now()-100;
+      if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
       const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
       for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
+      if(!s.ready||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
+      if(ws.bufferedAmount>192_000){stop('网络太慢，已停麦');return;}
+      if(s.audioZero===null)s.audioZero=now()-100;
       ws.send(mu.buffer);
     });
     s.pcm=pcm;
@@ -203,7 +214,7 @@ $('start').onclick=async()=>{
     s.sink=s.context.createGain();s.sink.gain.value=0;
     s.input.connect(s.node);s.node.connect(s.sink);s.sink.connect(s.context.destination);
     s.captureReady=true;
-    if(s.ready)clearTimeout(s.timer);
+    if(s.ready)clearTimeout(s.timer);s.buffer?.clear();
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
 };
 say(token?'选择语言，确认后点开始。':'请打开完整的私人邀请链接。');update();
