@@ -3,6 +3,7 @@ export class Pcm16 {
     if(!(rate>=16000&&rate<=192000))throw Error('sample-rate');
     this.step=rate/16000;this.left=this.step;this.sum=0;this.data=new DataView(new ArrayBuffer(3200));this.i=0;this.emit=onFrame;
   }
+  reset(){this.left=this.step;this.sum=0;this.i=0;}
   push(pcm){
     for(const v of pcm){
       let rem=1;
