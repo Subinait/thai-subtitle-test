@@ -1,5 +1,5 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-8';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -11,10 +11,19 @@ const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s){status.textContent=s;}
 const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
+const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
   for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
+  // While listening, fold controls into a compact bar so subtitles fill the screen.
+  document.body.classList.toggle('listening',!!active);
+  $('compact').hidden=!active;
+  $('compact-dir').textContent=DIR_LABEL[lang+'-'+target]||'';
 }
+// Chronological order top-to-bottom; auto-scroll only when already near bottom,
+// so manually scrolling up to re-read is never yanked back down.
+const nearBottom=()=>lines.scrollHeight-lines.scrollTop-lines.clientHeight<140;
+function scrollLatest(stick){if(stick)requestAnimationFrame(()=>{lines.scrollTop=lines.scrollHeight;});}
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
 // Prefer a native voice matching the readout language; refresh when voices load.
 let voices=[];
@@ -59,7 +68,7 @@ for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
   if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
-$('stop').onclick=()=>stop();
+$('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
@@ -107,11 +116,14 @@ function onMessage(s,m){
     timing.textContent=stamp?.end!=null?'音频结束估计 → 原文 '+fm(Math.max(0,at-stamp.end)):
       stamp?'收到 VAD → 原文 '+fm(at-stamp.received):'未收到可对齐的语音结束时间';
     if(s.mock)timing.textContent='本地模拟，不计真实延迟';
-    entry.append(badge,text,translation,timing);lines.prepend(entry);
+    const stick=nearBottom();
+    entry.append(badge,text,translation,timing);lines.append(entry);
     const row={translation,timing,at,finished:false,src:m.text,badge};s.rows.set(m.id,row);updateNumberBadge(row,null);
-    while(lines.children.length>30)lines.lastElementChild.remove();
+    while(lines.children.length>30)lines.firstElementChild.remove();
+    scrollLatest(stick);
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row)return;
+    const stick=nearBottom();
     row.finished=true;if(m.type==='translation'){renderHighlighted(row.translation,m.text);updateNumberBadge(row,m.text);}else row.translation.textContent='翻译暂不可用，已保留原文';
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
       const voice=pickVoice(u.lang);if(voice)u.voice=voice;
@@ -138,6 +150,7 @@ function onMessage(s,m){
       s.speakFallback=setTimeout(done,est+2000);
       u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
     if(!s.mock&&m.type==='translation')row.timing.textContent+='；原文 → 译文 '+fm(now()-row.at);
+    scrollLatest(stick);
   }
 }
 $('start').onclick=async()=>{

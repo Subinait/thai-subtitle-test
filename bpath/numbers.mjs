@@ -25,6 +25,9 @@ function parseZh(s){
 const TH_DIGIT={ศูนย์:0,หนึ่ง:1,เอ็ด:1,สอง:2,ยี่:2,สาม:3,สี่:4,ห้า:5,หก:6,เจ็ด:7,แปด:8,เก้า:9};
 const TH_UNIT={สิบ:10,ร้อย:100,พัน:1000,หมื่น:10000,แสน:100000,ล้าน:1000000};
 const TH_WORDS=[...Object.keys(TH_DIGIT),...Object.keys(TH_UNIT),'จุด'].sort((a,b)=>b.length-a.length);
+// Common Thai words that merely contain a numeral substring (สามารถ = can,
+// contains สาม = 3) must never be flagged. Checked before numeral matching.
+const TH_EXCLUDE=['สองจิตสองใจ','สามารถ','สามัคคี','สามัญชน','สามัญ','สามเณร','สามรส','สี่เหลี่ยม','ศูนย์กลาง','ศูนย์รวม','เก้าอี้','ล้านนา','ยี่ห้อ','ห้าม','พันธุ์','พันผูก','สิบหาย'].sort((a,b)=>b.length-a.length);
 function parseTh(words){
   if(!words.length)return null;
   const dot=words.indexOf('จุด');
@@ -78,10 +81,20 @@ export function findNumbers(text){
   // Thai numeral word runs (no spaces between words in Thai script)
   {let i=0;
    while(i<t.length){
+     const ex=TH_EXCLUDE.find(w=>t.startsWith(w,i));
+     if(ex){i+=ex.length;continue;}
      const w=TH_WORDS.find(w=>t.startsWith(w,i));
      if(!w){i++;continue;}
+     // ยี่ is only a numeral in ยี่สิบ (20); เอ็ด only after a unit (สิบเอ็ด).
+     if(w==='ยี่'&&!t.startsWith('สิบ',i+w.length)){i+=w.length;continue;}
+     if(w==='เอ็ด'){i+=w.length;continue;}
      const start=i,words=[];
-     while(i<t.length){const w2=TH_WORDS.find(w=>t.startsWith(w,i));if(!w2)break;words.push(w2);i+=w2.length;}
+     while(i<t.length){
+       if(TH_EXCLUDE.some(x=>t.startsWith(x,i)))break;
+       const w2=TH_WORDS.find(w=>t.startsWith(w,i));if(!w2)break;
+       if(w2==='ยี่'&&!t.startsWith('สิบ',i+w2.length))break;
+       words.push(w2);i+=w2.length;
+     }
      // Single สิบ/ร้อย etc. alone still counts (สิบ = 10); single digit word counts.
      push(start,i,parseTh(words));
    }}
