@@ -55,3 +55,16 @@ export function asrSilentVerdict({nowMs,speechSince,lastAsrAt,ready,speaking}){
   if(!ready||speaking>0||!speechSince)return false;
   return nowMs-speechSince>7000&&nowMs-lastAsrAt>7000;
 }
+
+// C-25 readout outcome: iOS can fire onstart/onend for an utterance that made
+// no audible sound (audio-session switch after capture rebuild), so "ended"
+// is not proof it was heard. An utterance that ends far faster than its text
+// could be spoken, or never starts, is a failed readout: retry once, then
+// alert loudly with a replay button. Never advance the queue silently.
+export function readoutOutcome({started,startedAt,endedAt,estMs}){
+  if(!started)return 'no-start';
+  const dur=endedAt-startedAt;
+  if(estMs>=1500&&dur<Math.min(900,estMs*0.3))return 'too-fast';
+  return 'ok';
+}
+export const READOUT_MAX_RETRIES=1;

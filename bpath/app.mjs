@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-23';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-23';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-23';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-23';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict} from './interactive.mjs?v=2026.12.20-23';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-24';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-24';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-24';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-24';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-24';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -161,6 +161,9 @@ $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if($('speak').checked)unlockTTS();
   if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
   if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;stopSilenceKeepalive(active);clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
+$('replay').onclick=()=>{unlockTTS();hideReplay();
+  if(active&&active.lastReadout){const it=active.lastReadout;active.lastReadout=null;
+    enqueueSpeak(active,it.text,it.src);}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
@@ -244,7 +247,7 @@ function renderPartial(s,text){
 // are spoken in order, mic muted for the whole queue, echo gate per sentence.
 // Subtitle mode with readout on uses the same queue instead of cancelling.
 function enqueueSpeak(s,text,src){
-  (s.speakQueue=s.speakQueue||[]).push({text,src});
+  (s.speakQueue=s.speakQueue||[]).push({text,src,retries:0});
   if(s.speaking>0)return;
   const next=()=>{
     const item=s.speakQueue?.shift();
@@ -254,6 +257,7 @@ function enqueueSpeak(s,text,src){
       try{s.context?.resume();}catch{} s.pcm?.reset();s.audioZero=null;s.lastSpeechAt=now();s.warnedSilence=false;
       s.armedAt=now();s.lastNonZeroAt=now();s.speechSince=0;
       if(active===s&&s.ready)say(voiceMode?'朗读完，正在恢复收音…看电平条动了就可直接继续说，或点「换方向」让对方说。':listeningText(s));
+      if(s.rebuildPending){const r=s.rebuildPending;s.rebuildPending=null;rebuildCapture(s,r);return;}
       verifyCapture(s);return;}
     const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
     const voice=pickVoice(u.lang);if(voice)u.voice=voice;
@@ -276,18 +280,37 @@ function enqueueSpeak(s,text,src){
     s.speakFallback=setTimeout(()=>done(false),est+3000);
     // Never fail silently (C-19): if the utterance never starts or errors,
     // tell the user on screen instead of just advancing the queue.
-    let started=false;
-    const noVoice=()=>{if(s.speakGen===gen&&active===s)
-      say('⚠ 朗读没出声：请检查手机侧边静音开关是否打开，并点一下页面任意处，再说一句试试。',true);};
-    const startWatch=setTimeout(()=>{if(!started&&s.speakGen===gen){noVoice();done();}},2500);
-    u.onstart=()=>{started=true;clearTimeout(startWatch);};
-    u.onend=()=>{clearTimeout(startWatch);done();};
+    let started=false,startedAt=0;
+    // C-25: failed readout (never started / ended impossibly fast = silent
+    // on iOS) retries once after cancel+resume; still failing = loud alert
+    // + replay button, never silent queue advance.
+    const failReadout=()=>{
+      if(finished||s.speakGen!==gen)return;
+      if(item.retries<READOUT_MAX_RETRIES){item.retries++;
+        try{speechSynthesis.cancel();speechSynthesis.resume();}catch{}
+        finished=true;clearTimeout(s.speakFallback);
+        say('朗读没出声，正在自动重念…');
+        s.unmuteTimer=setTimeout(()=>{if(active===s){s.speakQueue.unshift(item);next();}},350);
+        return;}
+      s.lastReadout=item;showReplay(s);
+      say('⚠ 朗读没出声：请检查手机侧边静音开关，并点「重念上一句」。',true);
+      done();};
+    const startWatch=setTimeout(()=>{if(!started&&s.speakGen===gen)failReadout();},2500);
+    u.onstart=()=>{started=true;startedAt=now();clearTimeout(startWatch);};
+    u.onend=()=>{clearTimeout(startWatch);
+      if(readoutOutcome({started,startedAt,endedAt:now(),estMs:est})!=='ok')failReadout();
+      else done();};
     u.onerror=e=>{clearTimeout(startWatch);
-      if(e&&e.error&&e.error!=='interrupted'&&e.error!=='canceled')noVoice();done();};
-    try{speechSynthesis.resume();speechSynthesis.speak(u);}catch{clearTimeout(startWatch);noVoice();done();}
+      if(e&&e.error&&(e.error==='interrupted'||e.error==='canceled'))done();
+      else failReadout();};
+    try{if(speechSynthesis.paused)speechSynthesis.resume();
+      speechSynthesis.resume();speechSynthesis.speak(u);}
+    catch{clearTimeout(startWatch);failReadout();}
   };
   next();
 }
+function showReplay(s){const b=$('replay');if(b)b.hidden=false;}
+function hideReplay(){const b=$('replay');if(b)b.hidden=true;}
 function onMessage(s,m){
   if(active!==s)return;
   if(m.type==='closed'){scheduleReconnect(s,m.reason||'provider_closed');return;}
@@ -364,7 +387,11 @@ function onMessage(s,m){
 // and rebuild capture automatically; the WSS/ASR session stays up meanwhile
 // (silence keepalive), so the user just keeps talking.
 function setAudioSession(){
-  try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch{}
+  // C-25: v23 set audioSession play-and-record type for capture; Ben's
+  // readout then went silent (v22 was audible). That type routes output to
+  // the earpiece/ducked while the mic is live. Leave the session on 'auto'
+  // and let the capture health check + rebuild handle capture instead.
+  try{if(navigator.audioSession)navigator.audioSession.type='auto';}catch{}
 }
 async function setupCapture(s,mic){
   const AC=window.AudioContext||window.webkitAudioContext;
@@ -416,6 +443,9 @@ async function setupCapture(s,mic){
 }
 async function rebuildCapture(s,reason){
   if(active!==s||s.dead||s.rebuilding)return;
+  // C-25: rebuilding capture (new getUserMedia/AudioContext) switches the
+  // audio session and can kill a readout in flight. Defer until queue drains.
+  if(s.speaking>0||(s.speakQueue&&s.speakQueue.length)){s.rebuildPending=reason;return;}
   s.rebuilding=true;s.rebuilds=(s.rebuilds||0)+1;
   say('麦克风收音中断，正在自动恢复…请稍等再说');
   startSilenceKeepaliveForce(s);

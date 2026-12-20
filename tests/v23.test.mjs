@@ -24,13 +24,13 @@ eq('asr recent no reconnect',asrSilentVerdict({nowMs:20000,speechSince:10000,las
 eq('no speech no reconnect',asrSilentVerdict({nowMs:20000,speechSince:0,lastAsrAt:0,ready:true,speaking:0}),false);
 const html=readFileSync(new URL('../bpath/index.html',import.meta.url),'utf8');
 const app=readFileSync(new URL('../bpath/app.mjs',import.meta.url),'utf8');
-eq('version v23',html.includes('v2026.12.20-23'),true);
+eq('version >=v23',/v2026\.12\.20-(2[3-9]|[3-9]\d)/.test(html),true);
 eq('level meter in page',html.includes('id="level"')&&html.includes('level-fill'),true);
 eq('level wired',app.includes('showLevel(rms'),true);
 eq('rebuild wired',app.includes('rebuildCapture(s,'),true);
 eq('verify after readout',app.includes('verifyCapture(s)'),true);
 eq('health tick wired',app.includes('healthTick(s)'),true);
-eq('audio session play-and-record',app.includes("navigator.audioSession.type='play-and-record'"),true);
+eq('audio session not play-and-record (C-25)',!app.includes("type='play-and-record'"),true);
 eq('echo window shrinks to actual end',app.includes('s.readout.until=unmuteAt+2000'),true);
 eq('no fake listening claim',app.includes('正在恢复收音'),true);
 eq('loud tap prompt on rebuild fail',app.includes('点一下页面任意处恢复收音'),true);
