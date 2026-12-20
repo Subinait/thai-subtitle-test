@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-19';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-19';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-19';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-19';
-import {swapDirection} from './interactive.mjs?v=2026.12.20-19';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-20';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-20';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-20';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-20';
+import {swapDirection} from './interactive.mjs?v=2026.12.20-20';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}

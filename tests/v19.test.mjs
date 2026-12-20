@@ -20,5 +20,5 @@ eq('3:45 vs สามโมงครึ่ง mismatch',numberStatus('ประ�
 eq('4:00 vs สามโมง mismatch',numberStatus('ประชุมบ่ายสามโมง','meeting at 4:00 PM'),'mismatch');
 eq('floor 12 -> 2 mismatch',numberStatus('ชั้นสิบสอง','2nd floor'),'mismatch');
 eq('no numbers = none',numberStatus('สวัสดีครับ','hello'),'none');
-eq('version v19',html.includes('v2026.12.20-19'),true);
+eq('version >= v19',/v2026\.12\.20-(19|2\d)/.test(html),true);
 console.log(fail?`\n${fail} FAILURES`:'\nALL PASS'); process.exit(fail?1:0);
