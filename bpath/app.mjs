@@ -1,8 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.19-16';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.19-16';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.19-16';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.19-16';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-17';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-17';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-17';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-17';
+import {swapDirection} from './interactive.mjs?v=2026.12.20-17';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -11,10 +12,10 @@ if(token)try{localStorage.setItem('inviteToken',token);}catch{}
 const NO_TOKEN_MSG='图标缺少邀请码，请用 Ben 发的完整链接在 Safari 打开后重新添加图标';
 // Keep invite in query (not hash) so Add to Home Screen captures it in the icon URL.
 if(token){const q=new URLSearchParams(location.search);if(q.get('invite')!==token||location.hash){q.set('invite',token);history.replaceState(null,'',location.pathname+'?'+q.toString());}}
-let lang='th', target='zh', active=null, disclosed=false;
+let lang='th', target='zh', active=null, disclosed=false, voiceMode=false;
 // Readout defaults OFF on every open (echo risk with speaker); iOS may restore
 // form state in standalone mode, so force-uncheck on load and pageshow.
-const forceSpeakOff=()=>{try{$('speak').checked=false;}catch{}};forceSpeakOff();window.addEventListener('pageshow',forceSpeakOff);
+const forceSpeakOff=()=>{if(voiceMode)return;try{$('speak').checked=false;}catch{}};forceSpeakOff();window.addEventListener('pageshow',forceSpeakOff);
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s,alert=false){status.textContent=s;status.classList.toggle('alert',alert);}
@@ -27,6 +28,10 @@ for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed
   document.body.classList.toggle('listening',!!active);
   $('compact').hidden=!active;
   $('compact-dir').textContent=DIR_LABEL[lang+'-'+target]||'';
+  $('mode-subtitle').setAttribute('aria-pressed',String(!voiceMode));
+  $('mode-voice').setAttribute('aria-pressed',String(voiceMode));
+  $('swap-row').hidden=!voiceMode;
+  document.body.classList.toggle('voice',voiceMode);
 }
 // Auto-reconnect: provider/session failures keep the mic capturing (frames
 // ring-buffer and replay on ready) instead of stopping. Only repeated
@@ -102,7 +107,7 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
   if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);clearInterval(s.watchdog);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.readout=null;setMicMuted(s,false);
+    clearTimeout(s.timer);clearInterval(s.watchdog);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
@@ -115,7 +120,7 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
 for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
-  if(active){active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
+  if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
@@ -172,9 +177,9 @@ function renderDst(s){
     span.textContent=sep+'正在翻译…';el.append(span);}
   else if(!s.dstText)el.textContent='正在翻译…';
 }
-function appendDst(s,seg){
+function appendDst(s,seg,id){
   s.dstText=joinSegments(s.dstText,seg);
-  s.dstPreview='';
+  if(!id||s.dstPreviewId===id){s.dstPreview='';s.dstPreviewId=null;}
   renderDst(s);
   updateNumberBadge(s);
 }
@@ -187,6 +192,36 @@ function renderPartial(s,text){
     span.textContent=(s.srcText&&!/\s$/.test(s.srcText)&&s.lang==='en'?' ':'')+text;
     bubble.text.append(span);}
   scrollLatest();
+}
+// Sentence-by-sentence readout queue (interactive voice mode): translations
+// are spoken in order, mic muted for the whole queue, echo gate per sentence.
+// Subtitle mode with readout on uses the same queue instead of cancelling.
+function enqueueSpeak(s,text,src){
+  (s.speakQueue=s.speakQueue||[]).push({text,src});
+  if(s.speaking>0)return;
+  const next=()=>{
+    const item=s.speakQueue?.shift();
+    if(!item||active!==s||!$('speak')?.checked){s.speaking=0;setMicMuted(s,false);
+      if(active===s&&s.ready)say(voiceMode?'朗读完。点「换方向」让对方说，或继续说。':listeningText(s));return;}
+    const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
+    const voice=pickVoice(u.lang);if(voice)u.voice=voice;
+    const gen=(s.speakGen=(s.speakGen||0)+1);
+    clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
+    s.speaking=1;setMicMuted(s,true);s.pcm?.reset();
+    say('朗读中，请稍等… / กำลังอ่าน…');
+    const rate={th:80,zh:190,en:65}[s.target]||90;
+    const start=now(), est=Math.min(15000,Math.max(700,300+norm(item.text).length*rate));
+    s.readout={text:item.text,src:item.src,until:start+est+3500};
+    let finished=false;
+    const done=()=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
+      const unmuteAt=Math.max(now(),start+est)+600;
+      if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
+      s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.audioZero=null;next();}},Math.max(0,unmuteAt-now()));};
+    s.speakFallback=setTimeout(done,est+3000);
+    u.onend=done;u.onerror=done;
+    try{speechSynthesis.speak(u);}catch{done();}
+  };
+  next();
 }
 function onMessage(s,m){
   if(active!==s)return;
@@ -239,41 +274,19 @@ function onMessage(s,m){
     // Grey preview while the speaker is still talking; the confirmed
     // translation for this sentence replaces it (appendDst clears preview).
     if(s.rows.get(m.id)?.finished)return;
-    ensureBubble(s);s.dstPreview=capSegment(m.text);renderDst(s);scrollLatest();
+    ensureBubble(s);s.dstPreview=capSegment(m.text);s.dstPreviewId=m.id;renderDst(s);scrollLatest();
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
-    if(m.type==='translation')appendDst(s,capSegment(m.text));
+    if(m.type==='translation')appendDst(s,capSegment(m.text),m.id);
     else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）');
-    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis){const u=new SpeechSynthesisUtterance(m.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
-      const voice=pickVoice(u.lang);if(voice)u.voice=voice;
-      // Half-duplex: cancel any queued readout (only latest is spoken), mute mic track
-      // and gate upload while readout plays, else TTS echoes back as gibberish segments.
-      const gen=(s.speakGen=(s.speakGen||0)+1);
-      try{speechSynthesis.cancel();}catch{}
-      clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
-      s.speaking=1;setMicMuted(s,true);s.pcm?.reset();
-      say('朗读中，请稍等… / กำลังอ่าน…');
-      // Chrome may fire onend before the voice actually finishes, or never.
-      // Estimate is only a floor against early onend, capped: per-char rates
-      // near real TTS speed (th ~80ms, zh ~190ms, en ~65ms). The old flat
-      // 240ms/char + 1500ms tail gated ~9s for one short Thai sentence and
-      // swallowed the user's next utterances. Normal onend: unmute +600ms.
-      const rate={th:80,zh:190,en:65}[s.target]||90;
-      const start=now(), est=Math.min(15000,Math.max(700,300+norm(m.text).length*rate));
-      s.readout={text:m.text,src:row.src||'',until:start+est+3500};
-      let finished=false;
-      const done=()=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
-        const unmuteAt=Math.max(now(),start+est)+600;
-        if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
-        s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.speaking=0;s.audioZero=null;setMicMuted(s,false);say(listeningText(s));}},Math.max(0,unmuteAt-now()));};
-      s.speakFallback=setTimeout(done,est+3000);
-      u.onend=done;u.onerror=done;speechSynthesis.speak(u);}
+    if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis)
+      enqueueSpeak(s,m.text,row.src||'');
     if(!s.mock&&m.type==='translation'&&s.bubble)s.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
     scrollLatest(true);
   }
 }
-$('start').onclick=async()=>{
+async function startListening(){
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
@@ -327,6 +340,30 @@ $('start').onclick=async()=>{
       if(now()-s.lastSpeechAt>60000&&!s.warnedSilence){s.warnedSilence=true;
         say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
+};
+$('start').onclick=startListening;
+// Interactive voice mode: readout on, big swap button for turn-taking.
+// Subtitle mode keeps readout default OFF (echo risk, v13).
+function setVoiceMode(on){
+  voiceMode=on;
+  try{$('speak').checked=on;}catch{}
+  if(!on){try{speechSynthesis.cancel();}catch{}
+    if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;active.speaking=0;active.readout=null;setMicMuted(active,false);}}
+  say(on?'交互语音：选方向，点开始，说完一句译文会朗读；点「换方向」让对方说。建议戴一只耳机，朗读时听不到对方说话。'
+        :(token?'字幕模式：选择语言，确认后点开始。':NO_TOKEN_MSG));
+  update();
+}
+$('mode-voice').onclick=()=>setVoiceMode(true);
+$('mode-subtitle').onclick=()=>setVoiceMode(false);
+$('swap').onclick=async()=>{
+  const wasActive=!!active;
+  stop('换方向中…');
+  [lang,target]=swapDirection(lang,target);
+  update();
+  if(wasActive&&token&&disclosed&&$('consent').checked){
+    say('现在听'+({th:'泰语',zh:'中文',en:'英文'}[lang])+'，请对方说…');
+    await startListening();
+  }else say('方向已切换：'+DIR_LABEL[lang+'-'+target]+'，点开始');
 };
 say(token?'选择语言，确认后点开始。':NO_TOKEN_MSG);update();
 

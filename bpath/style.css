@@ -21,3 +21,7 @@ article.session .translated{line-height:1.5;white-space:pre-wrap;overflow-wrap:a
 .partial-live{color:#8fb8ab;opacity:.75}
 
 #status.alert{font-size:1.25rem;font-weight:800;line-height:1.4;background:#fdd564;color:#102927;border-radius:12px;padding:12px}
+
+#swap-row{grid-template-columns:1fr}#swap{min-height:64px;font-size:1.25rem;background:#72dec1;color:#102927;border-color:#72dec1}
+body.voice .translated{font-size:1.6rem}
+body.listening #swap-row{display:grid}
