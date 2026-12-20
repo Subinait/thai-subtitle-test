@@ -13,7 +13,7 @@ for(const [lang,target] of [['zh','th'],['th','zh'],['en','th'],['th','en']])
   eq(`${lang}-${target} swap flips`,swapDirection(lang,target),[target,lang]);
 const html=readFileSync(new URL('../bpath/index.html',import.meta.url),'utf8');
 const app=readFileSync(new URL('../bpath/app.mjs',import.meta.url),'utf8');
-eq('version v24',html.includes('v2026.12.20-24'),true);
+eq('version >=v24',/v2026\.12\.20-(2[4-9]|[3-9]\d)/.test(html),true);
 eq('no play-and-record',!app.includes("type='play-and-record'"),true);
 eq('audio session auto',app.includes("navigator.audioSession.type='auto'"),true);
 eq('readout outcome wired',app.includes('readoutOutcome({started'),true);

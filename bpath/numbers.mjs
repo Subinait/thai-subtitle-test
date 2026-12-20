@@ -6,6 +6,12 @@ const ZH_UNIT={十:10,百:100,千:1000,万:10000,亿:100000000};
 const ZH_CHARS='零〇一二两三四五六七八九十百千万亿点';
 const ZH_MEASURE='楼元个份人天次年月日号点分秒块毛角斤公里米层间桌号位名只条张本台辆套';
 // 一/两 alone is often not a number (一起/一般/一下); only count it before a measure word.
+// C-26: 一 + generic classifier (一个主讲人/一位老师) is an indefinite article,
+// not quantity 1 — translations rightly drop it (no หนึ่ง), so it must not
+// count or highlight. True quantities still count: 一百/一千 (longer runs),
+// 第一 (ordinal), 一楼/一号/一点/一块 (measure not in this set). 两 always
+// counts (两个人 = 2, a real count the translation must keep).
+const ZH_INDEFINITE='个位名只条张本台辆套间桌份';
 function parseZh(s){
   if(!s)return null;
   if(s.includes('点')){const[a,b]=s.split('点');const ai=parseZh(a);
@@ -86,6 +92,7 @@ export function findNumbers(text){
     if(s.length===1&&(s==='一'||s==='两')){
       const next=t[m.index+1]||'';
       if(!ZH_MEASURE.includes(next))continue;
+      if(s==='一'&&ZH_INDEFINITE.includes(next)&&t[m.index-1]!=='第')continue;
     }
     if(s==='万'||s==='亿')continue; // 万一 / 亿 as plain word fragments
     push(m.index,m.index+s.length,parseZh(s));
@@ -108,6 +115,14 @@ export function findNumbers(text){
        words.push(w2);i+=w2.length;
      }
      // Single สิบ/ร้อย etc. alone still counts (สิบ = 10); single digit word counts.
+     // C-26 mirror: lone หนึ่ง is usually indefinite (คนหนึ่ง = a person) and
+     // translations drop it; skip unless context makes it a true quantity —
+     // floor (ชั้นหนึ่ง), ordinal (อันดับหนึ่ง/ที่หนึ่ง), clock (หนึ่งทุ่ม).
+     // Compounds (หนึ่งร้อย/หนึ่งพัน) are multi-word runs and still count.
+     if(words.length===1&&words[0]==='หนึ่ง'){
+       const before=t.slice(0,start),after=t.slice(i);
+       if(!/(ชั้น|อันดับ|ที่)$/.test(before)&&!/^(ทุ่ม|โมง)/.test(after))continue;
+     }
      push(start,i,parseTh(words));
    }}
   // English numeral word runs
