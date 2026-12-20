@@ -1,0 +1,11 @@
+import {swapDirection,pairOf,isInteractivePair} from '../bpath/interactive.mjs';
+let fail=0;const eq=(n,g,w)=>{const a=JSON.stringify(g),b=JSON.stringify(w);
+  if(a!==b){fail++;console.log('FAIL',n,a,b);}else console.log('PASS',n);};
+eq('en-th swap',swapDirection('en','th'),['th','en']);
+eq('th-en swap',swapDirection('th','en'),['en','th']);
+eq('th-zh swap',swapDirection('th','zh'),['zh','th']);
+eq('zh-th swap',swapDirection('zh','th'),['th','zh']);
+eq('pair en-th',pairOf('th','en'),['en','th']);
+eq('pair th-zh',pairOf('zh','th'),['th','zh']);
+eq('en-zh not pair',isInteractivePair('en','zh'),false);
+console.log(fail?fail+' FAILURES':'ALL PASS');process.exit(fail?1:0);

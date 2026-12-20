@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-17';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-17';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-17';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-17';
-import {swapDirection} from './interactive.mjs?v=2026.12.20-17';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-18';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-18';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-18';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-18';
+import {swapDirection} from './interactive.mjs?v=2026.12.20-18';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -83,6 +83,22 @@ if(window.speechSynthesis){loadVoices();speechSynthesis.addEventListener?.('voic
 function pickVoice(lang){if(!voices.length)loadVoices();
   const normLang=v=>(v.lang||'').replace('_','-').toLowerCase(), want=lang.toLowerCase();
   return voices.find(v=>normLang(v)===want)||voices.find(v=>normLang(v).startsWith(want.split('-')[0]+'-'))||null;}
+// iOS Safari silently drops speechSynthesis.speak() calls made outside a user
+// gesture (C-19: translation arrived async over WebSocket, text showed, no
+// voice). Unlock inside the tap itself with a silent utterance; after that,
+// async speaks are allowed. Keep a reference: Safari may GC the utterance.
+let ttsUnlocked=false,ttsKeep=null;
+function unlockTTS(){
+  if(!window.speechSynthesis)return;
+  loadVoices();
+  try{speechSynthesis.resume();}catch{} // iOS can leave the synth paused after cancel()
+  if(ttsUnlocked)return;
+  try{
+    const u=new SpeechSynthesisUtterance(' ');u.volume=0;u.rate=10;
+    ttsKeep=u;u.onend=u.onerror=()=>{ttsUnlocked=true;};
+    speechSynthesis.speak(u);ttsUnlocked=true;
+  }catch{}
+}
 const norm=t=>(t||'').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
 function lev(a,b){const m=a.length,n=b.length;if(!m||!n)return Math.max(m,n);
   let prev=Array.from({length:n+1},(_,j)=>j);
@@ -119,7 +135,8 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
 }
 for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
-$('speak').onchange=()=>{if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
+$('speak').onchange=()=>{if($('speak').checked)unlockTTS();
+  if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
   if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
@@ -205,6 +222,9 @@ function enqueueSpeak(s,text,src){
       if(active===s&&s.ready)say(voiceMode?'朗读完。点「换方向」让对方说，或继续说。':listeningText(s));return;}
     const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
     const voice=pickVoice(u.lang);if(voice)u.voice=voice;
+    else if(voices.length&&!s.voiceWarned){s.voiceWarned=true;
+      say('⚠ 手机里没找到'+({th:'泰语',zh:'中文',en:'英文'}[s.target])+'语音包，朗读可能没声音。请在手机设置里下载该语言语音，或先看文字。',true);}
+    s.currentUtterance=u; // retain: Safari may GC unreferenced utterances mid-speech
     const gen=(s.speakGen=(s.speakGen||0)+1);
     clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
     s.speaking=1;setMicMuted(s,true);s.pcm?.reset();
@@ -218,8 +238,17 @@ function enqueueSpeak(s,text,src){
       if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
       s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.audioZero=null;next();}},Math.max(0,unmuteAt-now()));};
     s.speakFallback=setTimeout(done,est+3000);
-    u.onend=done;u.onerror=done;
-    try{speechSynthesis.speak(u);}catch{done();}
+    // Never fail silently (C-19): if the utterance never starts or errors,
+    // tell the user on screen instead of just advancing the queue.
+    let started=false;
+    const noVoice=()=>{if(s.speakGen===gen&&active===s)
+      say('⚠ 朗读没出声：请检查手机侧边静音开关是否打开，并点一下页面任意处，再说一句试试。',true);};
+    const startWatch=setTimeout(()=>{if(!started&&s.speakGen===gen){noVoice();done();}},2500);
+    u.onstart=()=>{started=true;clearTimeout(startWatch);};
+    u.onend=()=>{clearTimeout(startWatch);done();};
+    u.onerror=e=>{clearTimeout(startWatch);
+      if(e&&e.error&&e.error!=='interrupted'&&e.error!=='canceled')noVoice();done();};
+    try{speechSynthesis.resume();speechSynthesis.speak(u);}catch{clearTimeout(startWatch);noVoice();done();}
   };
   next();
 }
@@ -341,10 +370,11 @@ async function startListening(){
         say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
 };
-$('start').onclick=startListening;
+$('start').onclick=()=>{unlockTTS();startListening();}; // unlock synchronously in the tap (iOS)
 // Interactive voice mode: readout on, big swap button for turn-taking.
 // Subtitle mode keeps readout default OFF (echo risk, v13).
 function setVoiceMode(on){
+  if(on)unlockTTS(); // called from the mode button tap: unlock TTS in-gesture
   voiceMode=on;
   try{$('speak').checked=on;}catch{}
   if(!on){try{speechSynthesis.cancel();}catch{}
@@ -356,6 +386,7 @@ function setVoiceMode(on){
 $('mode-voice').onclick=()=>setVoiceMode(true);
 $('mode-subtitle').onclick=()=>setVoiceMode(false);
 $('swap').onclick=async()=>{
+  unlockTTS();
   const wasActive=!!active;
   stop('换方向中…');
   [lang,target]=swapDirection(lang,target);
