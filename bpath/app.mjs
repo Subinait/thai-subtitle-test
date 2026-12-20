@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-20';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-20';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment} from './accumulate.mjs?v=2026.12.20-20';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-20';
-import {swapDirection} from './interactive.mjs?v=2026.12.20-20';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-21';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-21';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-21';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-21';
+import {swapDirection} from './interactive.mjs?v=2026.12.20-21';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -180,6 +180,13 @@ function ensureBubble(s){
   s.bubble={entry,badge,text,translation,timing};
   return s.bubble;
 }
+// Roll to a fresh box; old box stays above for re-reading. Used by the
+// screen-full rule and the pause rule (C-22: resume after >6s = new paragraph).
+function rollBox(s){s.bubble=null;s.srcText='';s.dstText='';s.dstPreview='';s.dstPreviewId=null;}
+function maybeRollForPause(s,speechStartAt){
+  if(shouldStartNewParagraph({hasContent:!!(s.bubble&&s.srcText),lastFinalAt:s.lastFinalAt,speechStartAt,pending:s.pending||0}))
+    rollBox(s);
+}
 // Translation area = confirmed translations + grey preview of the sentence
 // still being spoken (backend translation-partial, v16) + pending indicator.
 // Preview is display-only: never spoken, never counted for number badge.
@@ -273,7 +280,11 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;if(!isEcho(s,m.text))renderPartial(s,capSegment(m.text));}
+  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;
+    if(!isEcho(s,m.text)){// only the first partial after a final marks speech start;
+      // later partials of the same utterance must not roll mid-sentence
+      if(s.awaitingSpeech){s.awaitingSpeech=false;maybeRollForPause(s,now());}
+      renderPartial(s,capSegment(m.text));}}
   else if(m.type==='asr-failed'){preview.textContent='这句没识别出来，请再说一次。';}
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
     if(isEcho(s,m.text)){if(s.bubble)renderPartial(s,'');return;}
@@ -284,10 +295,13 @@ function onMessage(s,m){
     // its translation row so the box cannot fill with copies.
     if(s.lastFinal&&norm(clean)===s.lastFinal){if(s.bubble)renderPartial(s,'');return;}
     s.lastFinal=norm(clean);
+    // No partial preceded this final (rare): judge the pause at final time.
+    if(s.awaitingSpeech){s.awaitingSpeech=false;maybeRollForPause(s,now());}
+    s.lastFinalAt=now();s.awaitingSpeech=true;
     // Roll to a fresh box at ~one screen (300 chars or 60% viewport height),
     if(s.srcText.length>300||s.dstText.length>300||
        (s.bubble&&s.bubble.entry.offsetHeight>lines.clientHeight*0.6&&s.srcText.length>80))
-      {s.bubble=null;s.srcText='';s.dstText='';s.dstPreview='';}
+      rollBox(s);
     const bubble=ensureBubble(s);
     s.srcText=joinSegments(s.srcText,clean);
     renderHighlighted(bubble.text,s.srcText);

@@ -7,5 +7,5 @@ eq('title new name',html.includes('<title>实时语音翻译 Live Voice Translat
 eq('h1 new name',html.includes('<h1>实时语音翻译 Live Voice Translation</h1>'),true);
 eq('apple icon title',html.includes('apple-mobile-web-app-title" content="实时语音翻译"'),true);
 eq('old name gone',html.includes('即时字幕')||html.includes('Live Subtitles'),false);
-eq('version v20',html.includes('v2026.12.20-20'),true);
+eq('version >= v20',/v2026\.12\.20-(2[0-9]|[3-9][0-9])/.test(html),true);
 console.log(fail?`\n${fail} FAILURES`:'\nALL PASS'); process.exit(fail?1:0);

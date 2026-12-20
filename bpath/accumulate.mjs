@@ -54,6 +54,22 @@ export function isRepetitive(text){
   return collapseRepeats(t).length<t.length*0.45;
 }
 
+// New-paragraph rule (C-22, Ben 2026-12-20): v10 accumulate fixed sentence
+// fragmentation but overshot — speech resumed after a long pause kept
+// appending to the old box. Balance: backend endpointing already splits at
+// 1.5s silence, so finals arrive after ordinary thinking pauses too; only a
+// gap well beyond that means "new paragraph". Gap is measured from the
+// previous final's arrival to the first partial of the new utterance
+// (speech start, not its final, so sentence length cannot inflate the gap).
+// 6s: short pauses stay in the paragraph, a real stop-and-resume rolls a
+// fresh box. Tunable here in one place.
+export const NEW_PARAGRAPH_GAP_MS=6000;
+export function shouldStartNewParagraph({hasContent,lastFinalAt,speechStartAt,pending=0}){
+  if(!hasContent||!lastFinalAt||!speechStartAt)return false;
+  if(pending>0)return false; // translations still landing in the old box
+  return speechStartAt-lastFinalAt>NEW_PARAGRAPH_GAP_MS;
+}
+
 // Hard cap for one displayed segment so a runaway final cannot fill the screen.
 export const SEGMENT_CAP=320;
 export function capSegment(text){
