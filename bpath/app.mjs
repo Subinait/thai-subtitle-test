@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-21';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-21';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-21';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-21';
-import {swapDirection} from './interactive.mjs?v=2026.12.20-21';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-22';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-22';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-22';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-22';
+import {swapDirection,readoutResumeDelayMs,silenceFrame} from './interactive.mjs?v=2026.12.20-22';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -76,6 +76,18 @@ function scrollLatest(force=false){if(!force&&!followLatest)return;
     lines.scrollTop=lines.scrollHeight;
     requestAnimationFrame(()=>{programmaticScroll=false;});}));}
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
+// C-23: during readout the capture gate discards real audio; without frames
+// the cloud ASR session starves for the whole readout and may not resume.
+// Send mu-law silence frames instead so the session stays alive, and never
+// disable the mic track (iOS Safari may not restart capture on re-enable).
+function startSilenceKeepalive(s){
+  if(s.silenceTimer)return;
+  s.silenceTimer=setInterval(()=>{
+    if(active===s&&s.speaking>0&&s.ready&&s.socket?.readyState===WebSocket.OPEN){
+      try{s.socket.send(silenceFrame());}catch{}}
+  },100);
+}
+function stopSilenceKeepalive(s){if(s?.silenceTimer){clearInterval(s.silenceTimer);s.silenceTimer=null;}}
 // Prefer a native voice matching the readout language; refresh when voices load.
 let voices=[];
 function loadVoices(){try{voices=speechSynthesis.getVoices()||[];}catch{voices=[];}}
@@ -123,7 +135,7 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
   if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);clearInterval(s.watchdog);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
+    clearTimeout(s.timer);clearInterval(s.watchdog);stopSilenceKeepalive(s);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
@@ -137,7 +149,7 @@ for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if($('speak').checked)unlockTTS();
   if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
-  if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
+  if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;stopSilenceKeepalive(active);clearTimeout(active.unmuteTimer);clearTimeout(active.speakFallback);active.speaking=0;active.readout=null;active.audioZero=null;active.pcm?.reset();setMicMuted(active,false);if(active.ready)say(listeningText(active));}}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
@@ -225,8 +237,11 @@ function enqueueSpeak(s,text,src){
   if(s.speaking>0)return;
   const next=()=>{
     const item=s.speakQueue?.shift();
-    if(!item||active!==s||!$('speak')?.checked){s.speaking=0;setMicMuted(s,false);
-      if(active===s&&s.ready)say(voiceMode?'朗读完。点「换方向」让对方说，或继续说。':listeningText(s));return;}
+    if(!item||active!==s||!$('speak')?.checked){s.speaking=0;stopSilenceKeepalive(s);setMicMuted(s,false);
+      // C-23 auto-resume: same direction can speak again immediately, no
+      // stop/start. iOS may suspend the AudioContext while TTS plays.
+      try{s.context?.resume();}catch{} s.pcm?.reset();s.audioZero=null;s.lastSpeechAt=now();s.warnedSilence=false;
+      if(active===s&&s.ready)say(voiceMode?'朗读完，正在听…可直接继续说，或点「换方向」让对方说。':listeningText(s));return;}
     const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
     const voice=pickVoice(u.lang);if(voice)u.voice=voice;
     else if(voices.length&&!s.voiceWarned){s.voiceWarned=true;
@@ -234,17 +249,18 @@ function enqueueSpeak(s,text,src){
     s.currentUtterance=u; // retain: Safari may GC unreferenced utterances mid-speech
     const gen=(s.speakGen=(s.speakGen||0)+1);
     clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
-    s.speaking=1;setMicMuted(s,true);s.pcm?.reset();
+    s.speaking=1;s.pcm?.reset();startSilenceKeepalive(s); // track stays enabled; frames gated in pushGated
     say('朗读中，请稍等… / กำลังอ่าน…');
     const rate={th:80,zh:190,en:65}[s.target]||90;
     const start=now(), est=Math.min(15000,Math.max(700,300+norm(item.text).length*rate));
     s.readout={text:item.text,src:item.src,until:start+est+3500};
     let finished=false;
-    const done=()=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
-      const unmuteAt=Math.max(now(),start+est)+600;
+    const done=(naturalEnd=true)=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
+      const delay=readoutResumeDelayMs({naturalEnd,startedAt:start,endedAt:now(),estMs:est});
+      const unmuteAt=now()+delay;
       if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
-      s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){s.pcm?.reset();s.audioZero=null;next();}},Math.max(0,unmuteAt-now()));};
-    s.speakFallback=setTimeout(done,est+3000);
+      s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){try{s.context?.resume();}catch{}s.pcm?.reset();s.audioZero=null;next();}},delay);};
+    s.speakFallback=setTimeout(()=>done(false),est+3000);
     // Never fail silently (C-19): if the utterance never starts or errors,
     // tell the user on screen instead of just advancing the queue.
     let started=false;
@@ -392,7 +408,7 @@ function setVoiceMode(on){
   voiceMode=on;
   try{$('speak').checked=on;}catch{}
   if(!on){try{speechSynthesis.cancel();}catch{}
-    if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;active.speaking=0;active.readout=null;setMicMuted(active,false);}}
+    if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;stopSilenceKeepalive(active);active.speaking=0;active.readout=null;setMicMuted(active,false);}}
   say(on?'交互语音：选方向，点开始，说完一句译文会朗读；点「换方向」让对方说。建议戴一只耳机，朗读时听不到对方说话。'
         :(token?'字幕模式：选择语言，确认后点开始。':NO_TOKEN_MSG));
   update();

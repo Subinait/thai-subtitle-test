@@ -17,6 +17,6 @@ eq('translation pending blocks roll',shouldStartNewParagraph({...base,speechStar
 eq('long paragraph joins',joinSegments('First sentence.','Second sentence.'),'First sentence. Second sentence.');
 const html=readFileSync(new URL('../bpath/index.html',import.meta.url),'utf8');
 const app=readFileSync(new URL('../bpath/app.mjs',import.meta.url),'utf8');
-eq('version v21',html.includes('v2026.12.20-21'),true);
+eq('version >= v21',/v2026\.12\.20-(2[1-9]|[3-9][0-9])/.test(html),true);
 eq('pause roll wired on first partial',app.includes('awaitingSpeech')&&app.includes('maybeRollForPause'),true);
 console.log(fail?`\n${fail} FAILURES`:'\nALL PASS'); process.exit(fail?1:0);
