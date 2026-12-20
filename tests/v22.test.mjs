@@ -23,11 +23,11 @@ eq('silence frame 1600 bytes',f.length,1600);
 eq('silence frame all 0xFF',f.every(b=>b===0xff),true);
 const html=readFileSync(new URL('../bpath/index.html',import.meta.url),'utf8');
 const app=readFileSync(new URL('../bpath/app.mjs',import.meta.url),'utf8');
-eq('version v22',html.includes('v2026.12.20-22'),true);
+eq('version >=v22',/v2026\.12\.20-(2[2-9]|[3-9]\d)/.test(html),true);
 // Mic track is never disabled for readout (iOS re-enable stall); gate+silence instead.
 eq('no track disable on readout',app.includes('setMicMuted(s,true)'),false);
 eq('silence keepalive wired',app.includes('startSilenceKeepalive(s)')&&app.includes('stopSilenceKeepalive(s)'),true);
-eq('auto-resume status',app.includes('朗读完，正在听…可直接继续说'),true);
+eq('auto-resume status',app.includes('朗读完，正在听…可直接继续说')||app.includes('正在恢复收音'),true);
 eq('context resumed on drain',app.includes('s.context?.resume()'),true);
 eq('echo gate retained',app.includes('s.speaking>0')&&app.includes('isEcho'),true);
 console.log(fail?`\n${fail} FAILURES`:'\nALL PASS'); process.exit(fail?1:0);

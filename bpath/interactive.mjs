@@ -26,3 +26,32 @@ export function readoutResumeDelayMs({naturalEnd,startedAt,endedAt,estMs}){
 // during readout so the cloud ASR session never starves while the mic gate
 // discards real audio. 0xFF is G.711 mu-law silence.
 export function silenceFrame(){return new Uint8Array(1600).fill(0xff).buffer;}
+
+// C-24 capture health: v22 reopened the gate on schedule but never verified
+// audio actually flowed again. On iOS, speechSynthesis switches the audio
+// session; the mic track / AudioContext can come back muted or suspended and
+// resume() does not guarantee capture. "Listening" must be earned by real
+// callbacks with non-zero level, otherwise rebuild capture automatically.
+export function levelRms(data){
+  if(!data||!data.length)return 0;
+  let sum=0;for(const v of data)sum+=v*v;
+  return Math.sqrt(sum/data.length);
+}
+export const DEAD_LEVEL=0.00005; // exact-zero-ish: real mic noise floor is above this
+export const SPEECH_LEVEL=0.01;
+// Decide capture state. speaking>0 (readout) never rebuilds mid-readout.
+// graceMs after (re)start/resume before zero-level counts as dead.
+export function captureVerdict({nowMs,lastCallbackAt,lastNonZeroAt,contextState,trackMuted,trackEnded,speaking,armedAt}){
+  if(speaking>0)return 'readout';
+  if(trackEnded||trackMuted)return 'rebuild';
+  if(contextState&&contextState!=='running')return nowMs-armedAt>1000?'rebuild':'wait';
+  if(nowMs-lastCallbackAt>1500)return 'rebuild';
+  if(nowMs-armedAt>2500&&nowMs-lastNonZeroAt>2500)return 'rebuild';
+  return 'ok';
+}
+// ASR session silently dead: user audibly speaking (level) for a while but
+// no partial/final came back. Reconnect the session (frames buffer+replay).
+export function asrSilentVerdict({nowMs,speechSince,lastAsrAt,ready,speaking}){
+  if(!ready||speaking>0||!speechSince)return false;
+  return nowMs-speechSince>7000&&nowMs-lastAsrAt>7000;
+}

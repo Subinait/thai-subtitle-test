@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-22';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-22';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-22';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-22';
-import {swapDirection,readoutResumeDelayMs,silenceFrame} from './interactive.mjs?v=2026.12.20-22';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-23';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-23';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-23';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-23';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict} from './interactive.mjs?v=2026.12.20-23';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -19,6 +19,17 @@ const forceSpeakOff=()=>{if(voiceMode)return;try{$('speak').checked=false;}catch
 const now=()=>performance.now();
 const fm=x=>(x/1000).toFixed(2)+' s';
 function say(s,alert=false){status.textContent=s;status.classList.toggle('alert',alert);}
+// Mic level meter (C-24): visible proof of capture. Bar moves = really hearing.
+let levelEl=null,levelFill=null,levelShownAt=0;
+function showLevel(rms,speaking){
+  const t=now();if(t-levelShownAt<120)return;levelShownAt=t;
+  if(!levelEl){levelEl=$('level');levelFill=$('level-fill');}
+  if(!levelEl)return;
+  levelEl.hidden=false;
+  const pct=speaking?0:Math.min(100,Math.round(Math.sqrt(rms)*220));
+  levelFill.style.width=pct+'%';
+  levelEl.classList.toggle('dead',!speaking&&rms<=DEAD_LEVEL);
+}
 const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
 const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语'};
 function update(){
@@ -83,7 +94,7 @@ function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabl
 function startSilenceKeepalive(s){
   if(s.silenceTimer)return;
   s.silenceTimer=setInterval(()=>{
-    if(active===s&&s.speaking>0&&s.ready&&s.socket?.readyState===WebSocket.OPEN){
+    if(active===s&&(s.speaking>0||s.rebuilding)&&s.ready&&s.socket?.readyState===WebSocket.OPEN){
       try{s.socket.send(silenceFrame());}catch{}}
   },100);
 }
@@ -135,7 +146,7 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
   if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
   if(s){
-    clearTimeout(s.timer);clearInterval(s.watchdog);stopSilenceKeepalive(s);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
+    clearTimeout(s.timer);clearInterval(s.watchdog);clearInterval(s.healthTimer);stopSilenceKeepalive(s);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
     if(s.socket){s.socket.onclose=null;
       if(s.socket.readyState===WebSocket.OPEN)s.socket.send('{"type":"stop"}');}
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
@@ -241,7 +252,9 @@ function enqueueSpeak(s,text,src){
       // C-23 auto-resume: same direction can speak again immediately, no
       // stop/start. iOS may suspend the AudioContext while TTS plays.
       try{s.context?.resume();}catch{} s.pcm?.reset();s.audioZero=null;s.lastSpeechAt=now();s.warnedSilence=false;
-      if(active===s&&s.ready)say(voiceMode?'朗读完，正在听…可直接继续说，或点「换方向」让对方说。':listeningText(s));return;}
+      s.armedAt=now();s.lastNonZeroAt=now();s.speechSince=0;
+      if(active===s&&s.ready)say(voiceMode?'朗读完，正在恢复收音…看电平条动了就可直接继续说，或点「换方向」让对方说。':listeningText(s));
+      verifyCapture(s);return;}
     const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
     const voice=pickVoice(u.lang);if(voice)u.voice=voice;
     else if(voices.length&&!s.voiceWarned){s.voiceWarned=true;
@@ -258,7 +271,7 @@ function enqueueSpeak(s,text,src){
     const done=(naturalEnd=true)=>{if(finished||s.speakGen!==gen)return;finished=true;clearTimeout(s.speakFallback);
       const delay=readoutResumeDelayMs({naturalEnd,startedAt:start,endedAt:now(),estMs:est});
       const unmuteAt=now()+delay;
-      if(s.readout)s.readout.until=Math.max(s.readout.until,unmuteAt+2500);
+      if(s.readout)s.readout.until=unmuteAt+2000; // C-24: shrink to actual end; estimate window swallowed sentence 2
       s.unmuteTimer=setTimeout(()=>{if(s.speakGen===gen&&active===s){try{s.context?.resume();}catch{}s.pcm?.reset();s.audioZero=null;next();}},delay);};
     s.speakFallback=setTimeout(()=>done(false),est+3000);
     // Never fail silently (C-19): if the utterance never starts or errors,
@@ -296,7 +309,7 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;
+  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;s.lastAsrAt=now();s.speechSince=0;
     if(!isEcho(s,m.text)){// only the first partial after a final marks speech start;
       // later partials of the same utterance must not roll mid-sentence
       if(s.awaitingSpeech){s.awaitingSpeech=false;maybeRollForPause(s,now());}
@@ -305,7 +318,7 @@ function onMessage(s,m){
   else if(m.type==='final'&&m.text&&!s.rows.has(m.id)){
     if(isEcho(s,m.text)){if(s.bubble)renderPartial(s,'');return;}
     if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){if(s.bubble)renderPartial(s,'');return;} // single-char filler, no information
-    s.lastSpeechAt=now();s.warnedSilence=false;
+    s.lastSpeechAt=now();s.warnedSilence=false;s.lastAsrAt=now();s.speechSince=0;
     const clean=capSegment(m.text);
     // Same final repeated back-to-back (echo loop) adds nothing; skip it and
     // its translation row so the box cannot fill with copies.
@@ -345,56 +358,131 @@ function onMessage(s,m){
     scrollLatest(true);
   }
 }
+// C-24: capture setup is rebuildable. iOS speechSynthesis switches the audio
+// session; afterwards the track/context may be silently dead (v22 claimed
+// "listening" with zero audio). Health checks measure real callbacks+level
+// and rebuild capture automatically; the WSS/ASR session stays up meanwhile
+// (silence keepalive), so the user just keeps talking.
+function setAudioSession(){
+  try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch{}
+}
+async function setupCapture(s,mic){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(s.context&&s.context.state!=='closed'){try{await s.context.close();}catch{}}
+  s.context=new AC();
+  try{await s.context.resume();}catch{}
+  s.stream=mic;
+  mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s&&!s.rebuilding)rebuildCapture(s,'track-ended');},{once:true}));
+  const pcm=new Pcm16(s.context.sampleRate,buffer=>{
+    if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
+    const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
+    for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
+    const ws=s.socket;
+    if(!s.ready||!ws||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
+    if(ws.bufferedAmount>192_000){scheduleReconnect(s,'network_slow');return;}
+    if(s.audioZero===null)s.audioZero=now()-100;
+    ws.send(mu.buffer);
+  });
+  s.pcm=pcm;
+  const pushGated=data=>{
+    if(active!==s)return;
+    const rms=levelRms(data);const t=now();
+    s.lastCallbackAt=t;s.level=rms;
+    if(rms>DEAD_LEVEL)s.lastNonZeroAt=t;
+    showLevel(rms,s.speaking>0);
+    if(s.speaking>0){pcm.reset();return;}
+    if(rms>SPEECH_LEVEL){if(!s.speechSince)s.speechSince=t;}
+    else if(s.speechSince&&t-s.speechSince>9000)s.speechSince=0;
+    pcm.push(data);
+  };
+  s.input=s.context.createMediaStreamSource(mic);
+  s.node=null;
+  if(s.context.audioWorklet){
+    try{
+      await s.context.audioWorklet.addModule('worklet.mjs');
+      if(active!==s)return false;
+      s.node=new AudioWorkletNode(s.context,'mic-pcm-v3',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+      s.node.port.onmessage=e=>pushGated(e.data);
+    }catch{if(active!==s)return false;}
+  }
+  if(!s.node){
+    s.node=s.context.createScriptProcessor(2048,1,1);
+    s.node.onaudioprocess=e=>{e.outputBuffer.getChannelData(0).fill(0);pushGated(e.inputBuffer.getChannelData(0));};
+  }
+  s.sink=s.context.createGain();s.sink.gain.value=0;
+  s.input.connect(s.node);s.node.connect(s.sink);s.sink.connect(s.context.destination);
+  s.captureReady=true;s.armedAt=now();s.lastCallbackAt=now();s.lastNonZeroAt=now();
+  return true;
+}
+async function rebuildCapture(s,reason){
+  if(active!==s||s.dead||s.rebuilding)return;
+  s.rebuilding=true;s.rebuilds=(s.rebuilds||0)+1;
+  say('麦克风收音中断，正在自动恢复…请稍等再说');
+  startSilenceKeepaliveForce(s);
+  try{
+    try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
+    s.stream?.getTracks().forEach(t=>t.stop());
+    setAudioSession();
+    const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
+    const ok=await setupCapture(s,mic);
+    if(active!==s||!ok)return;
+    s.pcm?.reset();s.audioZero=null;s.speechSince=0;
+    if(s.ready)say(voiceMode?'收音已恢复，正在听…可直接继续说，或点「换方向」让对方说。':listeningText(s));
+  }catch(e){
+    // iOS may demand a tap to reopen the mic. Say so loudly, rebuild on tap.
+    say('⚠ 麦克风没收到声音。请点一下页面任意处恢复收音，再继续说。',true);
+    const tap=()=>{document.removeEventListener('click',tap);if(active===s)rebuildCapture(s,'tap');};
+    document.addEventListener('click',tap);
+  }finally{s.rebuilding=false;if(!(s.speaking>0))stopSilenceKeepalive(s);}
+}
+// Silence keepalive also while rebuilding (not only during readout).
+function startSilenceKeepaliveForce(s){
+  if(s.silenceTimer)return;
+  s.silenceTimer=setInterval(()=>{
+    if(active===s&&(s.speaking>0||s.rebuilding)&&s.ready&&s.socket?.readyState===WebSocket.OPEN){
+      try{s.socket.send(silenceFrame());}catch{}}
+  },100);
+}
+// After readout, prove capture is alive before claiming listening.
+function verifyCapture(s){
+  setTimeout(()=>{
+    if(active!==s||s.speaking>0||s.rebuilding)return;
+    const track=s.stream?.getAudioTracks?.()[0];
+    const verdict=captureVerdict({nowMs:now(),lastCallbackAt:s.lastCallbackAt||0,lastNonZeroAt:s.lastNonZeroAt||0,
+      contextState:s.context?.state,trackMuted:!!track?.muted,trackEnded:track?.readyState==='ended',
+      speaking:0,armedAt:s.armedAt||0});
+    if(verdict==='rebuild')rebuildCapture(s,'post-readout');
+    else if(s.ready)say(voiceMode?'朗读完，正在听…可直接继续说，或点「换方向」让对方说。':listeningText(s));
+  },1400);
+}
+function healthTick(s){
+  if(active!==s||s.dead||s.rebuilding||!s.captureReady)return;
+  const track=s.stream?.getAudioTracks?.()[0];
+  const verdict=captureVerdict({nowMs:now(),lastCallbackAt:s.lastCallbackAt||0,lastNonZeroAt:s.lastNonZeroAt||0,
+    contextState:s.context?.state,trackMuted:!!track?.muted,trackEnded:track?.readyState==='ended',
+    speaking:s.speaking||0,armedAt:s.armedAt||0});
+  if(verdict==='rebuild'){rebuildCapture(s,'health');return;}
+  if(asrSilentVerdict({nowMs:now(),speechSince:s.speechSince,lastAsrAt:s.lastAsrAt||0,ready:s.ready,speaking:s.speaking||0})){
+    s.speechSince=0;s.lastAsrAt=now();
+    scheduleReconnect(s,'asr_silent');
+  }
+}
 async function startListening(){
   if(active||!token||!disclosed||!$('consent').checked)return;
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:new AC(),bubble:null,srcText:'',dstText:'',dstPreview:'',pending:0,timingBase:'',lastSpeechAt:now(),warnedSilence:false,reconnector:new Reconnector(),gen:0};
+  setAudioSession();
+  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:null,bubble:null,srcText:'',dstText:'',dstPreview:'',pending:0,timingBase:'',lastSpeechAt:now(),lastAsrAt:now(),speechSince:0,armedAt:now(),lastCallbackAt:now(),lastNonZeroAt:now(),level:0,warnedSilence:false,reconnector:new Reconnector(),gen:0};
   active=s;followLatest=true;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
-    const resume=s.context.resume();resume.catch(()=>{});
-    // Connect in parallel with mic permission so ASR is ready sooner;
-    // frames captured before 'ready' are ring-buffered, not dropped.
     connect(s);
     const mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
     if(active!==s){mic.getTracks().forEach(t=>t.stop());return;}
-    s.stream=mic;await resume;if(active!==s)return;
-    mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s)stop('麦克风已断开');},{once:true}));
-    const pcm=new Pcm16(s.context.sampleRate,buffer=>{
-      if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
-      const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
-      for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
-      const ws=s.socket;
-      if(!s.ready||!ws||ws.readyState!==WebSocket.OPEN){s.buffer.push(mu.buffer);return;}
-      if(ws.bufferedAmount>192_000){scheduleReconnect(s,'network_slow');return;}
-      if(s.audioZero===null)s.audioZero=now()-100;
-      ws.send(mu.buffer);
-    });
-    s.pcm=pcm;
-    // Gate at capture time, not just frame-emit time: worklet/port queues and the
-    // Pcm16 accumulator have no timestamps, so readout-period audio processed
-    // after unmute would otherwise flush upstream as if freshly spoken.
-    const pushGated=data=>{if(active!==s)return;if(s.speaking>0){pcm.reset();return;}pcm.push(data);};
-    s.input=s.context.createMediaStreamSource(mic);
-    if(s.context.audioWorklet){
-      try{
-        await s.context.audioWorklet.addModule('worklet.mjs');
-        if(active!==s)return;
-        s.node=new AudioWorkletNode(s.context,'mic-pcm-v3',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-        s.node.port.onmessage=e=>pushGated(e.data);
-      }catch{if(active!==s)return;}
-    }
-    if(!s.node){
-      s.node=s.context.createScriptProcessor(2048,1,1);
-      s.node.onaudioprocess=e=>{e.outputBuffer.getChannelData(0).fill(0);pushGated(e.inputBuffer.getChannelData(0));};
-    }
-    // Node must reach destination for the processor to run, but mic audio must
-    // never play back through speakers: route via zero gain (worklet/script
-    // outputs are also zero-filled; this is belt-and-braces against monitor echo).
-    s.sink=s.context.createGain();s.sink.gain.value=0;
-    s.input.connect(s.node);s.node.connect(s.sink);s.sink.connect(s.context.destination);
-    s.captureReady=true;
+    const ok=await setupCapture(s,mic);
+    if(active!==s||!ok)return;
     if(s.ready)clearTimeout(s.timer);s.buffer?.clear();
+    s.healthTimer=setInterval(()=>healthTick(s),600);
     s.watchdog=setInterval(()=>{if(active!==s||!s.ready)return;
       if(now()-s.lastSpeechAt>60000&&!s.warnedSilence){s.warnedSilence=true;
         say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
