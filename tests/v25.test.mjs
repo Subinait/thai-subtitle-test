@@ -24,5 +24,5 @@ eq('คนหนึ่ง indefinite',numberStatus('มีคนหนึ่ง�
 eq('หนึ่งร้อย still counts',findNumbers('หนึ่งร้อยบาท').map(n=>n.value),[100]);
 eq('ชั้นหนึ่ง floor counts',findNumbers('ชั้นหนึ่ง').map(n=>n.value),[1]);
 const html=readFileSync(new URL('../bpath/index.html',import.meta.url),'utf8');
-eq('version v25',html.includes('v2026.12.20-25'),true);
+eq('version >=v25',/v2026\.12\.20-(2[5-9]|[3-9]\d)/.test(html),true);
 console.log(fail?`${fail} FAILURES`:'ALL PASS');process.exit(fail?1:0);

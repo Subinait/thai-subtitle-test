@@ -143,17 +143,35 @@ export function findNumbers(text){
 // 15:00 = บ่ายสามโมง) plus minute/second only when non-zero (padded :00 is
 // not a number the speaker said). Half-hour clock words count as 30 minutes.
 function compareValues(text){
-  const vals=[];
+  const t=text||'',vals=[];
   for(const n of findNumbers(text)){
     if(n.value===null)return null;
     if(n.minute!=null){
       vals.push(n.value>=13?n.value-12:n.value);
       if(n.minute>0)vals.push(n.minute);
       if(n.second>0)vals.push(n.second);
-    }else vals.push(n.value);
+    }else{
+      // C-27: Thai Buddhist Era year (พ.ศ. 2522) = CE 1979. Normalize only
+      // with an explicit era marker (พ.ศ./พุทธศักราช/佛历/泰历/B.E.) so a bare
+      // 2522 vs 1979 with no marker still alarms. Both sides normalized, so
+      // zh->th and th->zh both work.
+      const before=t.slice(0,n.start),after=t.slice(n.end);
+      const be=/(พ\.ศ\.|พุทธศักราช|佛历|泰历|B\.E\.)\s*$/.test(before)
+        ||/^\s*(พ\.ศ\.|B\.E\.)/.test(after);
+      vals.push(be&&Number.isInteger(n.value)&&n.value>2000&&n.value<3000?n.value-543:n.value);
+    }
   }
-  const t=text||'';
   if(/โมงครึ่ง|点半|half past/i.test(t))vals.push(30);
+  // C-27b: month names carry the month number the other side spells out
+  // (三月 = มีนาคม = March). Without this the screenshot sentence still
+  // mismatches on the missing 3. 'May' only counts next to a day/year
+  // number, never as the modal verb.
+  const TH_MONTH=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+  TH_MONTH.forEach((m,i)=>{if(t.includes(m))vals.push(i+1);});
+  const EN_MONTH={january:1,february:2,march:3,april:4,june:6,july:7,august:8,september:9,october:10,november:11,december:12};
+  const low=t.toLowerCase();
+  for(const[m,v]of Object.entries(EN_MONTH))if(new RegExp(`\\b${m}\\b`).test(low))vals.push(v);
+  if(/\bmay\s+\d|\d\s+may\b|\bin may \d/i.test(t))vals.push(5);
   return vals;
 }
 // 'none' | 'check' (numbers present, agree or unparsable) | 'mismatch'
