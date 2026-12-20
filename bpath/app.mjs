@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-26';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-26';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-26';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-26';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-26';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-28';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.20-28';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-28';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-28';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-28';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -31,10 +31,10 @@ function showLevel(rms,speaking){
   levelEl.classList.toggle('dead',!speaking&&rms<=DEAD_LEVEL);
 }
 const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
-const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语'};
+const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语','zh-en':'中文 → 英文','en-zh':'英文 → 中文'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
-for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
+for(const l of ['th-zh','zh-th','th-en','en-th','zh-en','en-zh'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
   // While listening, fold controls into a compact bar so subtitles fill the screen.
   document.body.classList.toggle('listening',!!active);
   $('compact').hidden=!active;
@@ -156,7 +156,7 @@ function stop(message='已停麦 / หยุดแล้ว',alert=false){
   }
   say(message,alert);update();
 }
-for(const l of ['th-zh','zh-th','th-en','en-th'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
+for(const l of ['th-zh','zh-th','th-en','en-th','zh-en','en-zh'])$(l).onclick=()=>{const[a,b]=l.split('-');if(lang!==a||target!==b){stop();lang=a;target=b;say(token?'方向已切换，点开始':NO_TOKEN_MSG);update();}};
 $('consent').onchange=()=>{if(!$('consent').checked&&active)stop();update();};
 $('speak').onchange=()=>{if($('speak').checked)unlockTTS();
   if(!$('speak').checked){try{speechSynthesis.cancel();}catch{}
