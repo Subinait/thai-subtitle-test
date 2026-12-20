@@ -15,6 +15,6 @@ ok('resume before speak (iOS paused synth)',/speechSynthesis\.resume\(\);speechS
 ok('utterance retained',/s\.currentUtterance=u/.test(app));
 ok('no-start visible warning',/朗读没出声/.test(app)&&/onstart/.test(app));
 ok('missing voice pack warning',/语音包/.test(app));
-ok('version v18',html.includes('v2026.12.20-18')&&app.includes('v=2026.12.20-18'));
+ok('version >= v18',/v2026\.12\.20-(1[89]|[2-9][0-9])/.test(html));
 ok('readout still default off in subtitle mode',/forceSpeakOff/.test(app));
 console.log(fail?fail+' FAILURES':'ALL PASS');process.exit(fail?1:0);

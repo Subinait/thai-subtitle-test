@@ -60,12 +60,24 @@ function parseEn(words){
   return seen?total+section:null;
 }
 // Returns [{text,start,end,value}] — value null when detected but unparsable.
+// Clock times (3:00 PM, 15:30, ๓:๐๐) are ONE entry: value=hour, minute/second
+// carried separately so numberStatus can ignore padded :00 minutes (C-20:
+// บ่ายสามโมง -> "3:00 PM" must not alarm on the added 00).
 export function findNumbers(text){
   const t=text||'',out=[];
-  const push=(start,end,value)=>{if(end>start)out.push({text:t.slice(start,end),start,end,value});};
+  const push=(start,end,value,extra)=>{if(end>start)out.push({text:t.slice(start,end),start,end,value,...extra});};
+  const normDigits=s=>s.replace(/[๐-๙]/g,c=>String('๐๑๒๓๔๕๖๗๘๙'.indexOf(c)));
+  const timeSpans=[];
+  for(const m of t.matchAll(/(?<![0-9๐-๙:])([0-9๐-๙]{1,2}):([0-9๐-๙]{2})(?::([0-9๐-๙]{2}))?(?![0-9๐-๙:])/g)){
+    const h=Number(normDigits(m[1])),min=Number(normDigits(m[2])),sec=m[3]?Number(normDigits(m[3])):null;
+    if(h>23||min>59||(sec!==null&&sec>59))continue;
+    timeSpans.push([m.index,m.index+m[0].length]);
+    push(m.index,m.index+m[0].length,h,{minute:min,second:sec});
+  }
   // Arabic / Thai digits, with grouping commas and decimals
   for(const m of t.matchAll(/[0-9๐-๙][0-9๐-๙,]*(?:\.[0-9๐-๙]+)?/g)){
-    const norm=m[0].replace(/[๐-๙]/g,c=>String('๐๑๒๓๔๕๖๗๘๙'.indexOf(c))).replace(/,/g,'');
+    if(timeSpans.some(([a,b])=>m.index>=a&&m.index<b))continue;
+    const norm=normDigits(m[0]).replace(/,/g,'');
     push(m.index,m.index+m[0].length,Number(norm));
   }
   // Chinese numeral runs
@@ -112,12 +124,30 @@ export function findNumbers(text){
    flush();}
   return out.sort((a,b)=>a.start-b.start);
 }
+// Comparison values: clock time expands to canonical hour (13-23 -> 1-11, so
+// 15:00 = บ่ายสามโมง) plus minute/second only when non-zero (padded :00 is
+// not a number the speaker said). Half-hour clock words count as 30 minutes.
+function compareValues(text){
+  const vals=[];
+  for(const n of findNumbers(text)){
+    if(n.value===null)return null;
+    if(n.minute!=null){
+      vals.push(n.value>=13?n.value-12:n.value);
+      if(n.minute>0)vals.push(n.minute);
+      if(n.second>0)vals.push(n.second);
+    }else vals.push(n.value);
+  }
+  const t=text||'';
+  if(/โมงครึ่ง|点半|half past/i.test(t))vals.push(30);
+  return vals;
+}
 // 'none' | 'check' (numbers present, agree or unparsable) | 'mismatch'
 export function numberStatus(src,dst){
   const a=findNumbers(src),b=dst==null?[]:findNumbers(dst);
-  if(!a.length&&!b.length)return'none';
+  if(!a.length&&!b.length&&!/โมงครึ่ง|点半|half past/i.test((src||'')+(dst||'')))return'none';
   if(dst==null)return'check';
-  if(a.some(n=>n.value===null)||b.some(n=>n.value===null))return'check';
-  const key=xs=>xs.map(n=>n.value).sort((x,y)=>x-y).join(',');
-  return key(a)===key(b)?'check':'mismatch';
+  const va=compareValues(src),vb=compareValues(dst);
+  if(va===null||vb===null)return'check';
+  const key=xs=>xs.sort((x,y)=>x-y).join(',');
+  return key(va)===key(vb)?'check':'mismatch';
 }
