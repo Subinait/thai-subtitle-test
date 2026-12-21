@@ -71,7 +71,32 @@ export function shouldStartNewParagraph({hasContent,lastFinalAt,speechStartAt,pe
 }
 
 // Hard cap for one displayed segment so a runaway final cannot fill the screen.
-export const SEGMENT_CAP=320;
+// 640 (was 320): a fast native-speaker lecture sentence can legitimately run
+// past 320 chars; truncating it dropped content. Display overflow is handled
+// by box rolling/pruning below, not by cutting the sentence.
+export const SEGMENT_CAP=640;
+
+// Continuous lecture stream (Ben 2026-12-21): segments flow one after another,
+// nobody stops the mic or clears the screen by hand. Keep only the most
+// recent boxes; once the screen fills, the oldest box is deleted and the
+// stream rolls on. Pure logic here so it is unit-testable without a DOM.
+export const MAX_RETAINED_BOXES=4;
+export const BOX_CHAR_LIMIT=170;
+// A box is full when its text would fill roughly half the subtitle viewport
+// at big-screen type size; the next sentence then starts a fresh box.
+export function isBoxFull({srcLen=0,dstLen=0,entryH=0,viewH=0}={}){
+  if(srcLen>BOX_CHAR_LIMIT||dstLen>BOX_CHAR_LIMIT)return true;
+  return viewH>0&&entryH>viewH*0.52&&srcLen>50;
+}
+// How many oldest boxes to delete now. Count cap always applies; height cap
+// (total content beyond ~1.7 viewports) prunes harder but keeps the current
+// box plus one previous box for context. Never deletes the last box.
+export function pruneCount({count=0,totalH=0,viewH=0}={}){
+  if(count<=1)return 0;
+  let n=Math.max(0,count-MAX_RETAINED_BOXES);
+  if(viewH>0&&totalH>viewH*1.7)n=Math.max(n,count-2);
+  return Math.min(n,count-1);
+}
 export function capSegment(text){
   const t=collapseRepeats(text);
   return t.length>SEGMENT_CAP?t.slice(0,SEGMENT_CAP)+'…':t;

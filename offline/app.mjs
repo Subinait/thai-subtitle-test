@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-28';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-28';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct} from './accumulate.mjs?v=2026.12.20-28';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-28';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-28';
+import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-4';
+import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-4';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-4';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-4';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-4';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -59,7 +59,7 @@ function scheduleReconnect(s,reason){
   s.ready=false;clearTimeout(s.rotateTimer);clearTimeout(s.timer);
   if(s.socket){s.socket.onclose=null;s.socket.onerror=null;try{s.socket.close();}catch{}}
   if(s.pending>0&&s.bubble){for(const row of s.rows.values())row.finished=true;
-    s.pending=0;s.dstPreview='';appendDst(s,'（连接中断，上一句译文未出，原文已保留）');}
+    s.pending=0;if(s.bubble)s.bubble.pending=0;s.dstPreview='';appendDst(s,'（连接中断，上一句译文未出，原文已保留）',null,s.bubble);}
   say('连接中断，正在自动重连…（第 '+s.reconnector.attempts+' 次）麦克风保持开启，请继续说话');
   s.reconnectTimer=setTimeout(()=>{s.reconnectTimer=null;connect(s);},delay);
 }
@@ -81,11 +81,25 @@ const nearBottom=()=>lines.scrollHeight-lines.scrollTop-lines.clientHeight<80;
 lines.addEventListener('scroll',()=>{if(programmaticScroll)return;
   if(nearBottom()){followLatest=true;clearTimeout(followTimer);}
   else{followLatest=false;clearTimeout(followTimer);
-    followTimer=setTimeout(()=>{followLatest=true;scrollLatest(true);},6000);}},{passive:true});
+    followTimer=setTimeout(()=>{followLatest=true;scrollLatest(true);},3000);}},{passive:true});
+// Coalesced: fast speech fires partials many times a second; queueing a
+// double-rAF scroll per partial lags behind the speaker. One pending scroll
+// at a time, smooth so the big screen rolls instead of jumping.
+let scrollQueued=false;
 function scrollLatest(force=false){if(!force&&!followLatest)return;
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{programmaticScroll=true;
-    lines.scrollTop=lines.scrollHeight;
-    requestAnimationFrame(()=>{programmaticScroll=false;});}));}
+  if(scrollQueued)return;scrollQueued=true;
+  requestAnimationFrame(()=>{scrollQueued=false;programmaticScroll=true;
+    try{lines.scrollTo({top:lines.scrollHeight,behavior:'smooth'});}
+    catch{lines.scrollTop=lines.scrollHeight;}
+    requestAnimationFrame(()=>{programmaticScroll=false;});});}
+// Delete oldest boxes once the screen fills (continuous lecture flow).
+// The current box is never deleted; translations for a pruned box still
+// arrive into its detached node harmlessly and readout is unaffected.
+function pruneBoxes(s){
+  let n=pruneCount({count:lines.children.length,totalH:lines.scrollHeight,viewH:lines.clientHeight});
+  while(n-->0&&lines.firstElementChild&&lines.firstElementChild!==s?.bubble?.entry)
+    lines.firstElementChild.remove();
+}
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
 // C-23: during readout the capture gate discards real audio; without frames
 // the cloud ASR session starves for the whole readout and may not resume.
@@ -152,7 +166,7 @@ function stop(message='已停麦 / Stopped',alert=false){
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
     s.stream?.getTracks().forEach(t=>t.stop());
     s.context?.close().catch(()=>{});
-    setTimeout(()=>{let lost=false;for(const row of s.rows.values())if(!row.finished){row.finished=true;lost=true;}if(lost&&s.bubble){s.pending=0;appendDst(s,'（部分翻译暂不可用，已保留原文）');}try{s.socket?.close();}catch{}},5000);
+    setTimeout(()=>{let lost=false;for(const row of s.rows.values())if(!row.finished){row.finished=true;lost=true;}if(lost&&s.bubble){s.pending=0;s.bubble.pending=0;appendDst(s,'（部分翻译暂不可用，已保留原文）',null,s.bubble);}try{s.socket?.close();}catch{}},5000);
   }
   say(message,alert);update();
 }
@@ -165,7 +179,7 @@ $('replay').onclick=()=>{unlockTTS();hideReplay();
   if(active&&active.lastReadout){const it=active.lastReadout;active.lastReadout=null;
     enqueueSpeak(active,it.text,it.src);}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
-$('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
+$('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';followLatest=true;if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.dstPreviewId=null;active.pending=0;for(const row of active.rows.values())row.finished=true;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
 const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / Quota used up, please contact Ben and refresh',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
@@ -180,10 +194,11 @@ function renderHighlighted(el,text){
   }
   if(pos<text.length)el.append(document.createTextNode(text.slice(pos)));
 }
-function updateNumberBadge(s){
-  let st=numberStatus(s.srcText,s.dstText||null);
-  if(st==='mismatch'&&s.pending>0)st='check'; // translations still arriving; not yet a verdict
-  const row=s.bubble;
+function updateNumberBadge(s,bubble=s.bubble,srcText=s.srcText,dstText=s.dstText,pending=s.pending){
+  if(!bubble)return;
+  let st=numberStatus(srcText,dstText||null);
+  if(st==='mismatch'&&pending>0)st='check'; // translations still arriving; not yet a verdict
+  const row=bubble;
   if(st==='none'){row.badge.hidden=true;return;}
   row.badge.hidden=false;
   row.badge.className='num-badge '+(st==='mismatch'?'num-danger':'num-warn');
@@ -202,40 +217,66 @@ function ensureBubble(s){
   translation.textContent='正在翻译…';
   const timing=document.createElement('p');timing.className='timing';
   entry.append(badge,text,translation,timing);lines.append(entry);
-  while(lines.children.length>30&&lines.firstElementChild!==entry)lines.firstElementChild.remove();
-  s.bubble={entry,badge,text,translation,timing};
+  s.bubble={entry,badge,text,translation,timing,srcText:'',dstText:'',pending:0};
+  pruneBoxes(s);
   return s.bubble;
 }
 // Roll to a fresh box; old box stays above for re-reading. Used by the
 // screen-full rule and the pause rule (C-22: resume after >6s = new paragraph).
 function rollBox(s){s.bubble=null;s.srcText='';s.dstText='';s.dstPreview='';s.dstPreviewId=null;}
 function maybeRollForPause(s,speechStartAt){
-  if(shouldStartNewParagraph({hasContent:!!(s.bubble&&s.srcText),lastFinalAt:s.lastFinalAt,speechStartAt,pending:s.pending||0}))
+  if(shouldStartNewParagraph({hasContent:!!(s.bubble&&s.srcText),lastFinalAt:s.lastFinalAt,speechStartAt,pending:0})) // pending no longer blocks: translations route to their own box
     rollBox(s);
 }
 // Translation area = confirmed translations + grey preview of the sentence
 // still being spoken (backend translation-partial, v16) + pending indicator.
 // Preview is display-only: never spoken, never counted for number badge.
-function renderDst(s){
-  if(!s.bubble)return;
-  const el=s.bubble.translation;
-  renderHighlighted(el,s.dstText);
-  const sep=s.dstText&&!/\s$/.test(s.dstText)&&s.target==='en'?' ':'';
-  if(s.dstPreview){const span=document.createElement('span');span.className='partial-live';
+function renderDst(s,bubble=s.bubble){
+  if(!bubble)return;
+  const current=bubble===s.bubble;
+  const dstText=current?s.dstText:bubble.dstText;
+  const pending=current?s.pending:bubble.pending;
+  const el=bubble.translation;
+  renderHighlighted(el,dstText);
+  const sep=dstText&&!/\s$/.test(dstText)&&s.target==='en'?' ':'';
+  if(current&&s.dstPreview){const span=document.createElement('span');span.className='partial-live';
     span.textContent=sep+s.dstPreview;el.append(span);}
-  else if(s.pending>0){const span=document.createElement('span');span.className='partial-live';
+  else if(pending>0){const span=document.createElement('span');span.className='partial-live';
     span.textContent=sep+'正在翻译…';el.append(span);}
-  else if(!s.dstText)el.textContent='正在翻译…';
+  else if(!dstText)el.textContent='正在翻译…';
 }
-function appendDst(s,seg,id){
-  s.dstText=joinSegments(s.dstText,seg);
+// Translations are routed to the box their sentence started in, so rolling
+// to a fresh box mid-lecture (fast speaker, translations still landing)
+// never mixes sentences or drops a translation.
+function appendDst(s,seg,id,bubble=s.bubble){
+  if(!bubble)return;
+  bubble.dstText=joinSegments(bubble.dstText,seg);
+  if(bubble===s.bubble)s.dstText=bubble.dstText;
   if(!id||s.dstPreviewId===id){s.dstPreview='';s.dstPreviewId=null;}
-  renderDst(s);
-  updateNumberBadge(s);
+  renderDst(s,bubble);
+  updateNumberBadge(s,bubble,bubble.srcText,bubble.dstText,bubble===s.bubble?s.pending:bubble.pending);
+  pruneBoxes(s);
 }
 // Live partial inside the bubble (grey, like dictation): words grow while
 // speaking; final replaces it via accumulated srcText.
+let partialTimer=null,partialPending=null,partialLastAt=0;
+function cancelPartial(){clearTimeout(partialTimer);partialTimer=null;partialPending=null;}
 function renderPartial(s,text){
+  // Fast native speech: partials can arrive faster than the big-screen DOM
+  // can repaint. Leading edge renders at once (no added latency), then keep
+  // only the latest and repaint at most every 80ms; finals cancel the queue.
+  if(text){const wait=80-(now()-partialLastAt);
+    if(wait<=0){cancelPartial();partialLastAt=now();renderPartialNow(s,text);return;}
+    partialPending={s,text};
+    if(partialTimer)return;
+    partialTimer=setTimeout(()=>{partialTimer=null;partialLastAt=now();
+      const p=partialPending;partialPending=null;
+      if(p&&active===p.s)renderPartialNow(p.s,p.text);},wait);
+    return;}
+  cancelPartial();
+  renderPartialNow(s,text);
+}
+function renderPartialNow(s,text){
   const bubble=ensureBubble(s);
   renderHighlighted(bubble.text,s.srcText);
   if(text){const span=document.createElement('span');span.className='partial-live';
@@ -345,25 +386,30 @@ function onMessage(s,m){
     const clean=capSegment(m.text);
     // Same final repeated back-to-back (echo loop) adds nothing; skip it and
     // its translation row so the box cannot fill with copies.
-    if(s.lastFinal&&norm(clean)===s.lastFinal){if(s.bubble)renderPartial(s,'');return;}
+    // Only suppress an exact repeat when readout echo is plausible; a fast
+    // lecturer repeating a phrase on purpose must not lose the sentence.
+    if(s.lastFinal&&norm(clean)===s.lastFinal&&($('speak')?.checked||voiceMode)){if(s.bubble)renderPartial(s,'');return;}
     s.lastFinal=norm(clean);
     // No partial preceded this final (rare): judge the pause at final time.
     if(s.awaitingSpeech){s.awaitingSpeech=false;maybeRollForPause(s,now());}
-    s.lastFinalAt=now();s.awaitingSpeech=true;
-    // Roll to a fresh box at ~one screen (300 chars or 60% viewport height),
-    if(s.srcText.length>300||s.dstText.length>300||
-       (s.bubble&&s.bubble.entry.offsetHeight>lines.clientHeight*0.6&&s.srcText.length>80))
+    s.lastFinalAt=now();s.awaitingSpeech=true;cancelPartial();
+    // Roll to a fresh box before this one fills the screen; old boxes are
+    // pruned automatically, the mic never stops and nobody clears by hand.
+    if(isBoxFull({srcLen:s.srcText.length,dstLen:s.dstText.length,
+        entryH:s.bubble?.entry.offsetHeight||0,viewH:lines.clientHeight}))
       rollBox(s);
     const bubble=ensureBubble(s);
-    s.srcText=joinSegments(s.srcText,clean);
+    s.srcText=joinSegments(s.srcText,clean);bubble.srcText=s.srcText;
     renderHighlighted(bubble.text,s.srcText);
-    s.pending=(s.pending||0)+1;renderDst(s);
+    s.pending=(s.pending||0)+1;bubble.pending=(bubble.pending||0)+1;renderDst(s);
     const at=now(), stamp=s.ends.get(m.id);
     s.timingBase=stamp?.end!=null?'音频结束估计 → 原文 '+fm(Math.max(0,at-stamp.end)):
       stamp?'收到 VAD → 原文 '+fm(at-stamp.received):'未收到可对齐的语音结束时间';
     if(s.mock)s.timingBase='本地模拟，不计真实延迟';
     bubble.timing.textContent=s.timingBase;
-    const row={at,finished:false,src:clean};s.rows.set(m.id,row);updateNumberBadge(s);
+    const row={at,finished:false,src:clean,bubble};s.rows.set(m.id,row);
+    if(s.rows.size>120)for(const[k,r]of s.rows){if(r.finished)s.rows.delete(k);if(s.rows.size<=80)break;}
+    updateNumberBadge(s);pruneBoxes(s);
     scrollLatest(true);
   }else if(m.type==='translation-partial'&&m.text){
     // Grey preview while the speaker is still talking; the confirmed
@@ -373,11 +419,16 @@ function onMessage(s,m){
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
-    if(m.type==='translation')appendDst(s,capSegment(normalizePunct(m.text,s.target)),m.id);
-    else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）');
+    if(row.bubble)row.bubble.pending=Math.max(0,(row.bubble.pending||1)-1);
+    if(m.type==='translation')appendDst(s,capSegment(normalizePunct(m.text,s.target)),m.id,row.bubble);
+    else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）',m.id,row.bubble);
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis)
       enqueueSpeak(s,normalizePunct(m.text,s.target),row.src||'');
-    if(!s.mock&&m.type==='translation'&&s.bubble)s.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
+    if(!s.mock&&m.type==='translation'&&row.bubble)row.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
+    // Box filled by this translation: next sentence starts fresh.
+    if(s.bubble&&isBoxFull({srcLen:s.srcText.length,dstLen:s.dstText.length,
+        entryH:s.bubble.entry.offsetHeight,viewH:lines.clientHeight}))rollBox(s);
+    pruneBoxes(s);
     scrollLatest(true);
   }
 }
