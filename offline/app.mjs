@@ -60,19 +60,14 @@ for(const l of ['zh-en','en-zh'])$(l).setAttribute('aria-pressed',String(l===lan
   $('mode-voice').setAttribute('aria-pressed',String(voiceMode));
   $('swap-row').hidden=!voiceMode;
   document.body.classList.toggle('voice',voiceMode);
-  const big=$('big-toggle');
-  if(big){big.textContent=active?'⏸ 停麦（空格）':'▶ 开始 / 恢复收音（空格）';
-    big.classList.toggle('listening',!!active);
-    big.disabled=!active&&$('start').disabled;}
 }
-// Big toggle for the teaching assistant at the computer: mouse click or
-// Space switches mic stop/resume; the lecturer never touches the tool.
+// Space switches mic stop/resume for the TA at the computer (top-right
+// stop button stays); no bottom bar, it blocked the subtitles (Ben).
 function toggleMic(){
   keepAwake();unlockTTS();
   if(active)stop();
   else if(!$('start').disabled)startListening();
 }
-$('big-toggle').onclick=e=>{toggleMic();e.currentTarget.blur();};
 document.addEventListener('keydown',e=>{
   if(e.code!=='Space'||e.repeat)return;
   const el=document.activeElement;
@@ -123,13 +118,21 @@ lines.addEventListener('scroll',()=>{if(programmaticScroll)return;
 // Coalesced: fast speech fires partials many times a second; queueing a
 // double-rAF scroll per partial lags behind the speaker. One pending scroll
 // at a time, smooth so the big screen rolls instead of jumping.
-let scrollQueued=false;
-function scrollLatest(force=false){if(!force&&!followLatest)return;
-  if(scrollQueued)return;scrollQueued=true;
+// Paced roll: fast native speech made subtitles fly past unreadably (Ben).
+// Each scroll move dwells: at most one move per DWELL_MS, pending moves
+// coalesce, so a finished segment stays on screen long enough to read
+// before the next roll. Partials (non-force) never yank the screen.
+const DWELL_MS=1600;
+let scrollQueued=false,lastScrollAt=0,scrollTimer=null;
+function scrollLatest(force=false){if(!followLatest&&!force)return;
+  if(scrollQueued)return;
+  const wait=Math.max(0,lastScrollAt+DWELL_MS-Date.now());
+  if(wait>0){if(!scrollTimer)scrollTimer=setTimeout(()=>{scrollTimer=null;scrollLatest(force);},wait);return;}
+  scrollQueued=true;lastScrollAt=Date.now();
   requestAnimationFrame(()=>{scrollQueued=false;programmaticScroll=true;
     try{lines.scrollTo({top:lines.scrollHeight,behavior:'smooth'});}
     catch{lines.scrollTop=lines.scrollHeight;}
-    requestAnimationFrame(()=>{programmaticScroll=false;});});}
+    setTimeout(()=>{programmaticScroll=false;},700);});}
 // Delete oldest boxes once the screen fills (continuous lecture flow).
 // The current box is never deleted; translations for a pruned box still
 // arrive into its detached node harmlessly and readout is unaffected.
