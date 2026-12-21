@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-5';
-import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-5';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-5';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-5';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-5';
+import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-6';
+import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-6';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-6';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-6';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-6';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -31,6 +31,23 @@ function showLevel(rms,speaking){
   levelEl.classList.toggle('dead',!speaking&&rms<=DEAD_LEVEL);
 }
 const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({zh:'中文',en:'英文'}[s.lang])+'…';
+// Screen wake lock (Ben 2026-12-21): the phone drives the big screen for the
+// whole lecture, including while the mic is stopped between segments (stop
+// is to keep audience noise out, not to end the session). Acquire on the
+// first tap, never release on stop, re-acquire whenever the page returns
+// to the foreground or the system drops the lock.
+let wakeLock=null,wakeWanted=false;
+async function keepAwake(){
+  wakeWanted=true;
+  if(wakeLock||document.visibilityState!=='visible'||!navigator.wakeLock?.request)return;
+  try{wakeLock=await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener?.('release',()=>{wakeLock=null;
+      if(wakeWanted&&document.visibilityState==='visible')keepAwake();});
+  }catch{wakeLock=null;} // unsupported/denied: lecture continues, screen may dim
+}
+document.addEventListener('pointerdown',()=>keepAwake(),{passive:true});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&wakeWanted)keepAwake();});
 const DIR_LABEL={'zh-en':'中文 → 英文','en-zh':'英文 → 中文'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
@@ -587,7 +604,7 @@ async function startListening(){
         say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
 };
-$('start').onclick=()=>{unlockTTS();startListening();}; // unlock synchronously in the tap (iOS)
+$('start').onclick=()=>{keepAwake();unlockTTS();startListening();}; // unlock synchronously in the tap (iOS)
 // Interactive voice mode: readout on, big swap button for turn-taking.
 // Subtitle mode keeps readout default OFF (echo risk, v13).
 function setVoiceMode(on){
