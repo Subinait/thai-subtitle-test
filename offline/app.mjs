@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-4';
-import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-4';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-4';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-4';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-4';
+import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-5';
+import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-5';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-5';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-5';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-5';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -96,9 +96,16 @@ function scrollLatest(force=false){if(!force&&!followLatest)return;
 // The current box is never deleted; translations for a pruned box still
 // arrive into its detached node harmlessly and readout is unaffected.
 function pruneBoxes(s){
-  let n=pruneCount({count:lines.children.length,totalH:lines.scrollHeight,viewH:lines.clientHeight});
-  while(n-->0&&lines.firstElementChild&&lines.firstElementChild!==s?.bubble?.entry)
+  // Keep about one screenful: oldest boxes are deleted as new content
+  // arrives, so a long segment rolls screen by screen with no manual clear.
+  // Remeasure after each deletion; never delete the current box.
+  for(let guard=0;guard<40;guard++){
+    const kids=[...lines.children];
+    const n=pruneCount({count:kids.length,totalH:lines.scrollHeight,
+      viewH:lines.clientHeight,heights:kids.map(k=>k.offsetHeight+16)});
+    if(!n||!lines.firstElementChild||lines.firstElementChild===s?.bubble?.entry)break;
     lines.firstElementChild.remove();
+  }
 }
 function setMicMuted(s,muted){try{s.stream?.getAudioTracks().forEach(t=>{t.enabled=!muted;});}catch{}}
 // C-23: during readout the capture gate discards real audio; without frames
@@ -156,8 +163,12 @@ function isEcho(s,text){
   return sc!==null&&sc===s.target&&sc!==s.lang&&norm(text).length<=Math.max(12,norm(r.text).length);
 }
 function stop(message='已停麦 / Stopped',alert=false){
-  const s=active;active=null;preview.textContent='';
-  if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
+  const s=active;active=null;preview.textContent='';cancelPartial();
+  // Segment flow: lecturer stops the mic so the tool finishes translating
+  // this segment, then taps Start for the next. Keep receiving this
+  // segment's finals/translations after stop (draining) instead of
+  // dropping them; the next segment can start meanwhile.
+  if(s){s.dead=true;s.draining=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
   if(s){
     clearTimeout(s.timer);clearInterval(s.watchdog);clearInterval(s.healthTimer);stopSilenceKeepalive(s);s.buffer?.clear();clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);s.speaking=0;s.speakQueue=[];s.readout=null;setMicMuted(s,false);
@@ -166,7 +177,15 @@ function stop(message='已停麦 / Stopped',alert=false){
     try{s.input?.disconnect();s.node?.disconnect();s.sink?.disconnect();}catch{}
     s.stream?.getTracks().forEach(t=>t.stop());
     s.context?.close().catch(()=>{});
-    setTimeout(()=>{let lost=false;for(const row of s.rows.values())if(!row.finished){row.finished=true;lost=true;}if(lost&&s.bubble){s.pending=0;s.bubble.pending=0;appendDst(s,'（部分翻译暂不可用，已保留原文）',null,s.bubble);}try{s.socket?.close();}catch{}},5000);
+    const drainUntil=now()+20000;
+    const drainCheck=()=>{
+      const waiting=[...s.rows.values()].some(r=>!r.finished);
+      if(waiting&&now()<drainUntil){s.drainTimer=setTimeout(drainCheck,1000);return;}
+      s.draining=false;
+      let lost=false;for(const row of s.rows.values())if(!row.finished){row.finished=true;lost=true;}
+      if(lost&&s.bubble){s.pending=0;s.bubble.pending=0;appendDst(s,'（部分翻译暂不可用，已保留原文）',null,s.bubble);}
+      try{s.socket?.close();}catch{}};
+    s.drainTimer=setTimeout(drainCheck,1000);
   }
   say(message,alert);update();
 }
@@ -353,7 +372,7 @@ function enqueueSpeak(s,text,src){
 function showReplay(s){const b=$('replay');if(b)b.hidden=false;}
 function hideReplay(){const b=$('replay');if(b)b.hidden=true;}
 function onMessage(s,m){
-  if(active!==s)return;
+  if(active!==s&&!(s.draining&&['final','translation','translation-failed','end'].includes(m.type)))return;
   if(m.type==='closed'){scheduleReconnect(s,m.reason||'provider_closed');return;}
   if(m.type==='ready'){
     s.ready=true;s.mock=m.mock===true;s.reconnector.reset();
@@ -409,8 +428,8 @@ function onMessage(s,m){
     bubble.timing.textContent=s.timingBase;
     const row={at,finished:false,src:clean,bubble};s.rows.set(m.id,row);
     if(s.rows.size>120)for(const[k,r]of s.rows){if(r.finished)s.rows.delete(k);if(s.rows.size<=80)break;}
-    updateNumberBadge(s);pruneBoxes(s);
-    scrollLatest(true);
+    updateNumberBadge(s);
+    if(active===s){pruneBoxes(s);scrollLatest(true);}
   }else if(m.type==='translation-partial'&&m.text){
     // Grey preview while the speaker is still talking; the confirmed
     // translation for this sentence replaces it (appendDst clears preview).
@@ -426,10 +445,9 @@ function onMessage(s,m){
       enqueueSpeak(s,normalizePunct(m.text,s.target),row.src||'');
     if(!s.mock&&m.type==='translation'&&row.bubble)row.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
     // Box filled by this translation: next sentence starts fresh.
-    if(s.bubble&&isBoxFull({srcLen:s.srcText.length,dstLen:s.dstText.length,
+    if(active===s&&s.bubble&&isBoxFull({srcLen:s.srcText.length,dstLen:s.dstText.length,
         entryH:s.bubble.entry.offsetHeight,viewH:lines.clientHeight}))rollBox(s);
-    pruneBoxes(s);
-    scrollLatest(true);
+    if(active===s){pruneBoxes(s);scrollLatest(true);}
   }
 }
 // C-24: capture setup is rebuildable. iOS speechSynthesis switches the audio

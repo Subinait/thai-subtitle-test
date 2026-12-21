@@ -88,13 +88,18 @@ export function isBoxFull({srcLen=0,dstLen=0,entryH=0,viewH=0}={}){
   if(srcLen>BOX_CHAR_LIMIT||dstLen>BOX_CHAR_LIMIT)return true;
   return viewH>0&&entryH>viewH*0.52&&srcLen>50;
 }
-// How many oldest boxes to delete now. Count cap always applies; height cap
-// (total content beyond ~1.7 viewports) prunes harder but keeps the current
-// box plus one previous box for context. Never deletes the last box.
-export function pruneCount({count=0,totalH=0,viewH=0}={}){
+// How many oldest boxes to delete now. Segment flow (Ben 2026-12-21): a
+// segment may fill the screen; new content then clears the old screenful
+// and rolls on. So content is kept to about one screenful: delete oldest
+// boxes until what remains fits the viewport (plus the count cap). The
+// current (last) box is never deleted, even if it alone overflows.
+export function pruneCount({count=0,totalH=0,viewH=0,heights=null}={}){
   if(count<=1)return 0;
-  let n=Math.max(0,count-MAX_RETAINED_BOXES);
-  if(viewH>0&&totalH>viewH*1.7)n=Math.max(n,count-2);
+  let n=0,remaining=count,h=totalH;
+  while(remaining>1&&(remaining>MAX_RETAINED_BOXES||(viewH>0&&h>viewH*1.05))){
+    h-=heights?.[n]||0;n++;remaining--;
+    if(!heights&&viewH>0&&h>viewH*1.05&&remaining<=MAX_RETAINED_BOXES)break; // unknown heights: one step, caller remeasures
+  }
   return Math.min(n,count-1);
 }
 export function capSegment(text){
