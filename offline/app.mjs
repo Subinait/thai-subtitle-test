@@ -30,8 +30,8 @@ function showLevel(rms,speaking){
   levelFill.style.width=pct+'%';
   levelEl.classList.toggle('dead',!speaking&&rms<=DEAD_LEVEL);
 }
-const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
-const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语','zh-en':'中文 → 英文','en-zh':'英文 → 中文'};
+const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({zh:'中文',en:'英文'}[s.lang])+'…';
+const DIR_LABEL={'zh-en':'中文 → 英文','en-zh':'英文 → 中文'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
 for(const l of ['zh-en','en-zh'])$(l).setAttribute('aria-pressed',String(l===lang+'-'+target));
@@ -141,7 +141,7 @@ function isEcho(s,text){
   const sc=scriptOf(text);
   return sc!==null&&sc===s.target&&sc!==s.lang&&norm(text).length<=Math.max(12,norm(r.text).length);
 }
-function stop(message='已停麦 / หยุดแล้ว',alert=false){
+function stop(message='已停麦 / Stopped',alert=false){
   const s=active;active=null;preview.textContent='';
   if(s){s.dead=true;clearTimeout(s.reconnectTimer);clearTimeout(s.rotateTimer);}
   try{speechSynthesis.cancel();}catch{}
@@ -168,7 +168,7 @@ $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
-const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / โควตาหมดแล้ว โปรดติดต่อ Ben แล้วรีเฟรชหน้า',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
+const errors={invite_required:'邀请不正确或已失效',limit_reached:'额度已用完，请联系 Ben 加额度后再刷新页面 / Quota used up, please contact Ben and refresh',session_limit:'本次测试已到时间上限',provider_unavailable:'云端识别暂不可用',provider_timeout:'云端识别连接超时',provider_error:'云端识别返回错误',provider_closed:'云端识别连接断开',network_slow:'网络拥堵，已停麦'};
 
 // Critical numbers must never pass silently: highlight numerals and badge the
 // card; red badge when source/translation values disagree (Lily review gate).
@@ -187,7 +187,7 @@ function updateNumberBadge(s){
   if(st==='none'){row.badge.hidden=true;return;}
   row.badge.hidden=false;
   row.badge.className='num-badge '+(st==='mismatch'?'num-danger':'num-warn');
-  row.badge.textContent=st==='mismatch'?'⚠ 数字不一致，请确认 / ตัวเลขไม่ตรงกัน โปรดยืนยัน':'数字请核对 / โปรดตรวจตัวเลข';
+  row.badge.textContent=st==='mismatch'?'⚠ 数字不一致，请确认 / Numbers do not match, please check':'数字请核对 / Please check the numbers';
 }
 // One box per listening session (like a chat bubble): source segments accumulate
 // into one paragraph on top, translations into one paragraph below, however many
@@ -259,16 +259,16 @@ function enqueueSpeak(s,text,src){
       if(active===s&&s.ready)say(voiceMode?'朗读完，正在恢复收音…看电平条动了就可直接继续说，或点「换方向」让对方说。':listeningText(s));
       if(s.rebuildPending){const r=s.rebuildPending;s.rebuildPending=null;rebuildCapture(s,r);return;}
       verifyCapture(s);return;}
-    const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
+    const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',en:'en-US'}[s.target];
     const voice=pickVoice(u.lang);if(voice)u.voice=voice;
     else if(voices.length&&!s.voiceWarned){s.voiceWarned=true;
-      say('⚠ 手机里没找到'+({th:'泰语',zh:'中文',en:'英文'}[s.target])+'语音包，朗读可能没声音。请在手机设置里下载该语言语音，或先看文字。',true);}
+      say('⚠ 手机里没找到'+({zh:'中文',en:'英文'}[s.target])+'语音包，朗读可能没声音。请在手机设置里下载该语言语音，或先看文字。',true);}
     s.currentUtterance=u; // retain: Safari may GC unreferenced utterances mid-speech
     const gen=(s.speakGen=(s.speakGen||0)+1);
     clearTimeout(s.unmuteTimer);clearTimeout(s.speakFallback);
     s.speaking=1;s.pcm?.reset();startSilenceKeepalive(s); // track stays enabled; frames gated in pushGated
-    say('朗读中，请稍等… / กำลังอ่าน…');
-    const rate={th:80,zh:190,en:65}[s.target]||90;
+    say('朗读中，请稍等… / Reading aloud…');
+    const rate={zh:190,en:65}[s.target]||90;
     const start=now(), est=Math.min(15000,Math.max(700,300+norm(item.text).length*rate));
     s.readout={text:item.text,src:item.src,until:start+est+3500};
     let finished=false;
@@ -540,7 +540,7 @@ $('swap').onclick=async()=>{
   [lang,target]=swapDirection(lang,target);
   update();
   if(wasActive&&token&&disclosed&&$('consent').checked){
-    say('现在听'+({th:'泰语',zh:'中文',en:'英文'}[lang])+'，请对方说…');
+    say('现在听'+({zh:'中文',en:'英文'}[lang])+'，请对方说…');
     await startListening();
   }else say('方向已切换：'+DIR_LABEL[lang+'-'+target]+'，点开始');
 };
