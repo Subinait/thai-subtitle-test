@@ -1,7 +1,7 @@
 import {Pcm16} from './audio.mjs';
 import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-28';
 import {FrameBuffer} from './buffer.mjs?v=2026.12.20-28';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-28';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct} from './accumulate.mjs?v=2026.12.20-28';
 import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-28';
 import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-28';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
@@ -369,14 +369,14 @@ function onMessage(s,m){
     // Grey preview while the speaker is still talking; the confirmed
     // translation for this sentence replaces it (appendDst clears preview).
     if(s.rows.get(m.id)?.finished)return;
-    ensureBubble(s);s.dstPreview=capSegment(m.text);s.dstPreviewId=m.id;renderDst(s);scrollLatest();
+    ensureBubble(s);s.dstPreview=capSegment(normalizePunct(m.text,s.target,false));s.dstPreviewId=m.id;renderDst(s);scrollLatest();
   }else if(m.type==='translation'||m.type==='translation-failed'){
     const row=s.rows.get(m.id);if(!row||row.finished)return;
     row.finished=true;s.pending=Math.max(0,(s.pending||1)-1);
-    if(m.type==='translation')appendDst(s,capSegment(m.text),m.id);
+    if(m.type==='translation')appendDst(s,capSegment(normalizePunct(m.text,s.target)),m.id);
     else appendDst(s,(row.src||'').length>200?'（这句太长，翻译未出，原文已折叠保留，下一句照常）':'（翻译暂不可用，已保留原文）');
     if(m.type==='translation'&&$('speak')?.checked&&window.speechSynthesis)
-      enqueueSpeak(s,m.text,row.src||'');
+      enqueueSpeak(s,normalizePunct(m.text,s.target),row.src||'');
     if(!s.mock&&m.type==='translation'&&s.bubble)s.bubble.timing.textContent=(s.timingBase||'')+'；原文 → 译文 '+fm(now()-row.at);
     scrollLatest(true);
   }

@@ -76,3 +76,51 @@ export function capSegment(text){
   const t=collapseRepeats(text);
   return t.length>SEGMENT_CAP?t.slice(0,SEGMENT_CAP)+'…':t;
 }
+
+// Punctuation normalisation (Ben 2026-12-21: 英译中标点没按逻辑).
+// Semantic placement (where commas go) is the translation model's job via
+// the backend prompt; this layer fixes format deterministically: full-width
+// Chinese punctuation, no stray spaces, no doubled marks, a proper terminal
+// mark on finals (？ for questions, 。 otherwise), trailing commas closed.
+export function normalizePunct(text,target='zh',final=true){
+  let t=(text||'').trim();
+  if(!t)return t;
+  if(target==='zh'){
+    t=t.replace(/(?<=[\u3400-\u9fff])\.(?![0-9])/g,'。')
+       .replace(/(?<=[\u3400-\u9fff]),(?![0-9])/g,'，')
+       .replace(/(?<=[\u3400-\u9fff])\?/g,'？')
+       .replace(/(?<=[\u3400-\u9fff])!/g,'！')
+       .replace(/(?<=[\u3400-\u9fff]);/g,'；')
+       .replace(/(?<=[\u3400-\u9fff]):(?![0-9])/g,'：');
+    t=t.replace(/\s+([，。？！；：、])/g,'$1')
+       .replace(/([，。？！；：、])\s+(?=[\u3400-\u9fff])/g,'$1')
+       .replace(/([，。？！；：、])\1+/g,'$1')
+       .replace(/，([。？！])/g,'$1')
+       .replace(/([？！])。/g,'$1')
+       .replace(/^[，。？！；：、]+/,'');
+    if(final){
+      t=t.replace(/[，、；：]+$/,'。');
+      if(!/[。？！…]$/.test(t)){
+        const q=/(吗|呢|什么|为什么|怎么|怎样|是否|有没有|请问|哪[里个些]|谁|多少|几[个天年月日])[^。？！]*$/.test(t);
+        t+=q?'？':'。';
+      }
+    }
+    return t;
+  }
+  if(target==='en'){
+    t=t.replace(/。/g,'.').replace(/，/g,',').replace(/？/g,'?').replace(/！/g,'!')
+       .replace(/；/g,';').replace(/：/g,':').replace(/、/g,', ')
+       .replace(/\s+([,.?!;:])/g,'$1')
+       .replace(/([,.?!;:])(?=[A-Za-z])/g,'$1 ')
+       .replace(/([,.?!;:])\1+/g,'$1')
+       .replace(/,([.?!])/g,'$1').replace(/^[,;:.?!]+/,'');
+    if(final){
+      t=t.replace(/[,;:]+$/,'.');
+      const q=/^(who|what|when|where|why|how|is|are|do|does|did|can|could|would|should)\b/i.test(t);
+      if(q&&t.endsWith('.'))t=t.slice(0,-1)+'?';
+      if(!/[.?!…]$/.test(t))t+=q?'?':'.';
+    }
+    return t;
+  }
+  return t;
+}
