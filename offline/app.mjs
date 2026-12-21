@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-6';
-import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-6';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-6';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-6';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-6';
+import {findNumbers,numberStatus} from './numbers.mjs?v=offline-2026.12.21-7';
+import {FrameBuffer} from './buffer.mjs?v=offline-2026.12.21-7';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph,normalizePunct,isBoxFull,pruneCount} from './accumulate.mjs?v=offline-2026.12.21-7';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=offline-2026.12.21-7';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=offline-2026.12.21-7';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -60,7 +60,28 @@ for(const l of ['zh-en','en-zh'])$(l).setAttribute('aria-pressed',String(l===lan
   $('mode-voice').setAttribute('aria-pressed',String(voiceMode));
   $('swap-row').hidden=!voiceMode;
   document.body.classList.toggle('voice',voiceMode);
+  const big=$('big-toggle');
+  if(big){big.textContent=active?'⏸ 停麦（空格）':'▶ 开始 / 恢复收音（空格）';
+    big.classList.toggle('listening',!!active);
+    big.disabled=!active&&$('start').disabled;}
 }
+// Big toggle for the teaching assistant at the computer: mouse click or
+// Space switches mic stop/resume; the lecturer never touches the tool.
+function toggleMic(){
+  keepAwake();unlockTTS();
+  if(active)stop();
+  else if(!$('start').disabled)startListening();
+}
+$('big-toggle').onclick=e=>{toggleMic();e.currentTarget.blur();};
+document.addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.repeat)return;
+  const el=document.activeElement;
+  if(el&&['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&el.type!=='checkbox')return;
+  if(el?.isContentEditable)return;
+  if(!active&&$('start').disabled)return; // let Space still tick consent etc.
+  e.preventDefault();toggleMic();});
+document.addEventListener('keyup',e=>{
+  if(e.code==='Space'&&document.activeElement?.tagName==='BUTTON')e.preventDefault();});
 // Auto-reconnect: provider/session failures keep the mic capturing (frames
 // ring-buffer and replay on ready) instead of stopping. Only repeated
 // failure gives up with a loud manual-restart prompt.

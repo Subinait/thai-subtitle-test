@@ -34,3 +34,9 @@ body.listening #swap-row{display:grid}
 
 /* offline big-screen */
 main{max-width:1100px}article.session .translated{font-size:clamp(34px,5.2vw,64px)}body.voice .translated{font-size:clamp(34px,5.2vw,64px)}.src-accum{font-size:clamp(20px,2.6vw,32px)}#preview{font-size:clamp(20px,2.6vw,32px)}
+
+/* TA big toggle: assistant at the computer clicks or presses Space;
+   the lecturer never operates the tool. Always visible, mic on or off. */
+#big-toggle{flex:none;width:100%;min-height:104px;margin-top:10px;font-size:clamp(28px,4vw,44px);font-weight:800;border-radius:18px;background:#72dec1;color:#102927;border-color:#72dec1}
+#big-toggle.listening{background:#183e37;color:#ffd9d3;border-color:#fba49c}
+#big-toggle:disabled{opacity:.45}

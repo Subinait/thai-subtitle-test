@@ -2,12 +2,12 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate"><meta http-equiv="Pragma" content="no-cache"><meta http-equiv="Expires" content="0">
-<title>线下灾害培训互传 Offline DRM Interpretation</title><meta name="apple-mobile-web-app-title" content="线下互传"><meta name="application-name" content="线下互传"><link rel="stylesheet" href="style.css?v=offline-2026.12.21-6">
-<script>import("./version-check.mjs?ts="+Date.now()).then(m=>m.checkForUpdate("offline-2026.12.21-6")).catch(()=>{});</script>
-<script type="module" src="app.mjs?v=offline-2026.12.21-6"></script>
+<title>线下灾害培训互传 Offline DRM Interpretation</title><meta name="apple-mobile-web-app-title" content="线下互传"><meta name="application-name" content="线下互传"><link rel="stylesheet" href="style.css?v=offline-2026.12.21-7">
+<script>import("./version-check.mjs?ts="+Date.now()).then(m=>m.checkForUpdate("offline-2026.12.21-7")).catch(()=>{});</script>
+<script type="module" src="app.mjs?v=offline-2026.12.21-7"></script>
 </head><body><main>
 <p class="kicker">线下互传 · Offline Interpretation</p><h1>线下灾害培训互传 Offline DRM Interpretation</h1>
-<p id="version">版本 offline-2026.12.21-6</p>
+<p id="version">版本 offline-2026.12.21-7</p>
 <div class="directions" aria-label="模式"><button id="mode-subtitle" type="button" aria-pressed="true">字幕模式</button><button id="mode-voice" type="button" aria-pressed="false">交互语音</button></div>
 <div class="directions" aria-label="请选择对方说的语言"><button id="zh-en" type="button" aria-pressed="false">中文 → 英文</button><button id="en-zh" type="button" aria-pressed="true">英文 → 中文</button></div>
 <label id="consent-label"><input type="checkbox" id="consent" disabled> <span id="privacy">正在核对语音处理地点…</span></label>
@@ -16,4 +16,5 @@
 <div id="compact" hidden><span id="compact-dir"></span><button id="compact-stop" type="button">停麦 / Stop</button></div>
 <p id="status" role="status"></p><div id="level" hidden aria-label="麦克风电平"><span>🎙</span><div id="level-track"><div id="level-fill"></div></div><span id="level-hint">电平条动=正在收音</span></div><button id="replay" type="button" hidden>🔊 重念上一句</button><p id="preview" aria-label="正在识别的文字"></p>
 <section id="lines" aria-label="字幕"></section>
+<button id="big-toggle" type="button">▶ 开始 / 恢复收音（空格）</button>
 </main></body></html>
