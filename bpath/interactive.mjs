@@ -80,5 +80,10 @@ export function pttGate(rms,lastLoudAt,nowMs){
 }
 export function pttFinalKeep(text){
   const n=(text||'').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
-  return n.length>=2||/[0-9]/.test(n);
+  if(!n)return false;
+  if(n.length>=2||/[0-9]/.test(n))return true;
+  // v30: held-button mode is intentional speech, so a single-character
+  // complete answer (是/否/对/疼) must display and read out; only pure
+  // fillers stay dropped. Classroom/continuous modes never call this.
+  return !'嗯啊呃哦唔哎呀'.includes(n);
 }

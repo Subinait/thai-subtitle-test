@@ -18,8 +18,8 @@ t('thai phrase kept',()=>assert.equal(pttFinalKeep('ลงทะเบียน�
 // UI wiring
 t('hospital mode button',()=>assert(html.includes('id="mode-ptt"')&&html.includes('一对一·医院')));
 t('big ptt button',()=>assert(html.includes('id="ptt"')&&html.includes('按住说话')));
-t('version 29 sync',()=>{assert(html.includes('v2026.12.24-29'));
-  assert.equal(readFileSync(new URL('../bpath/version.txt',import.meta.url),'utf8').trim(),'2026.12.24-29')});
+t('version 29 sync',()=>{assert(html.includes('v2026.12.24-30'));
+  assert.equal(readFileSync(new URL('../bpath/version.txt',import.meta.url),'utf8').trim(),'2026.12.24-30')});
 t('six directions intact',()=>{for(const id of ['th-zh','zh-th','th-en','en-th','zh-en','en-zh'])
   assert(html.includes(`id="${id}"`))});
 t('not held = nothing sent',()=>assert(app.includes('if(!pttHeld){pcm.reset();return;}')));

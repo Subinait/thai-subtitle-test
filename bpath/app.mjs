@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.24-29';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.24-29';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.24-29';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.24-29';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES,pttGate,pttFinalKeep} from './interactive.mjs?v=2026.12.24-29';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.24-30';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.24-30';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.24-30';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.24-30';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES,pttGate,pttFinalKeep} from './interactive.mjs?v=2026.12.24-30';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
