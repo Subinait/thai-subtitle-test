@@ -31,3 +31,14 @@ body.listening #swap-row{display:grid}
 #level-track{flex:1;height:12px;background:#183e37;border:1px solid #547d72;border-radius:6px;overflow:hidden}
 #level-fill{height:100%;width:0;background:#72dec1;transition:width .12s}
 #level.dead #level-fill{background:#e5484d}
+
+#mode-ptt{grid-column:1/-1;min-height:58px;font-size:1.15rem}
+#ptt-row{margin:10px 0}#ptt-row[hidden]{display:none}
+#ptt{width:100%;min-height:104px;font-size:1.7rem;border-radius:18px;background:#72dec1;color:#102927;border-color:#72dec1;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#ptt.held{background:#fdd564;border-color:#fdd564}
+#ptt:disabled{opacity:.55}
+#ptt-hint{color:#b0d4c6;font-size:.92rem;line-height:1.5;margin:8px 2px}
+body.ptt #start,body.ptt #stop{display:none}
+body.listening #ptt-row{display:block}
+body.listening #ptt-hint{display:none}
+#ptt-clear{width:100%;min-height:44px;margin-top:8px}

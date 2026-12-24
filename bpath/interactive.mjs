@@ -68,3 +68,17 @@ export function readoutOutcome({started,startedAt,endedAt,estMs}){
   return 'ok';
 }
 export const READOUT_MAX_RETRIES=1;
+
+// C-30 hospital one-to-one (push-to-talk): ambient crowd speech must never be
+// translated. Audio only passes while the big button is held AND the level is
+// plausibly the holder's own close voice; 350ms hangover keeps word tails.
+export const PTT_RMS=0.015;
+export const PTT_HANGOVER_MS=350;
+export function pttGate(rms,lastLoudAt,nowMs){
+  const loud=rms>=PTT_RMS;
+  return {loud,pass:loud||(lastLoudAt>0&&nowMs-lastLoudAt<=PTT_HANGOVER_MS)};
+}
+export function pttFinalKeep(text){
+  const n=(text||'').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
+  return n.length>=2||/[0-9]/.test(n);
+}

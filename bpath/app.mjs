@@ -1,9 +1,9 @@
 import {Pcm16} from './audio.mjs';
-import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.20-28';
-import {FrameBuffer} from './buffer.mjs?v=2026.12.20-28';
-import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.20-28';
-import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.20-28';
-import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES} from './interactive.mjs?v=2026.12.20-28';
+import {findNumbers,numberStatus} from './numbers.mjs?v=2026.12.24-29';
+import {FrameBuffer} from './buffer.mjs?v=2026.12.24-29';
+import {joinSegments,collapseRepeats,isRepetitive,capSegment,shouldStartNewParagraph} from './accumulate.mjs?v=2026.12.24-29';
+import {Reconnector,ROTATE_MS} from './reconnect.mjs?v=2026.12.24-29';
+import {swapDirection,readoutResumeDelayMs,silenceFrame,levelRms,DEAD_LEVEL,SPEECH_LEVEL,captureVerdict,asrSilentVerdict,readoutOutcome,READOUT_MAX_RETRIES,pttGate,pttFinalKeep} from './interactive.mjs?v=2026.12.24-29';
 const $=id=>document.getElementById(id), status=$('status'), lines=$('lines'), preview=$('preview');
 const invite=new URLSearchParams(location.hash.slice(1)).get('invite')||new URLSearchParams(location.search).get('invite');
 let stored=null;try{stored=localStorage.getItem('inviteToken');}catch{}
@@ -12,7 +12,7 @@ if(token)try{localStorage.setItem('inviteToken',token);}catch{}
 const NO_TOKEN_MSG='图标缺少邀请码，请用 Ben 发的完整链接在 Safari 打开后重新添加图标';
 // Keep invite in query (not hash) so Add to Home Screen captures it in the icon URL.
 if(token){const q=new URLSearchParams(location.search);if(q.get('invite')!==token||location.hash){q.set('invite',token);history.replaceState(null,'',location.pathname+'?'+q.toString());}}
-let lang='th', target='zh', active=null, disclosed=false, voiceMode=false;
+let lang='th', target='zh', active=null, disclosed=false, voiceMode=false, pttMode=false, pttHeld=false, uiMode='subtitle';
 // Readout defaults OFF on every open (echo risk with speaker); iOS may restore
 // form state in standalone mode, so force-uncheck on load and pageshow.
 const forceSpeakOff=()=>{if(voiceMode)return;try{$('speak').checked=false;}catch{}};forceSpeakOff();window.addEventListener('pageshow',forceSpeakOff);
@@ -30,7 +30,7 @@ function showLevel(rms,speaking){
   levelFill.style.width=pct+'%';
   levelEl.classList.toggle('dead',!speaking&&rms<=DEAD_LEVEL);
 }
-const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
+const listeningText=s=>s.mock?'仅本地功能模拟，不代表真实识别。':s.ptt?'🏥 一对一模式：按住大按钮说话，松开翻译。不按住不会听周围人。':'正在听'+({th:'泰语',zh:'中文',en:'英文'}[s.lang])+'…';
 const DIR_LABEL={'th-zh':'泰语 → 中文','zh-th':'中文 → 泰语','th-en':'泰语 → 英文','en-th':'英文 → 泰语','zh-en':'中文 → 英文','en-zh':'英文 → 中文'};
 function update(){
   $('start').disabled=!token||!disclosed||!$('consent').checked||!!active;$('stop').disabled=!active;
@@ -39,10 +39,14 @@ for(const l of ['th-zh','zh-th','th-en','en-th','zh-en','en-zh'])$(l).setAttribu
   document.body.classList.toggle('listening',!!active);
   $('compact').hidden=!active;
   $('compact-dir').textContent=DIR_LABEL[lang+'-'+target]||'';
-  $('mode-subtitle').setAttribute('aria-pressed',String(!voiceMode));
-  $('mode-voice').setAttribute('aria-pressed',String(voiceMode));
+  $('mode-subtitle').setAttribute('aria-pressed',String(uiMode==='subtitle'));
+  $('mode-voice').setAttribute('aria-pressed',String(uiMode==='voice'));
+  $('mode-ptt').setAttribute('aria-pressed',String(pttMode));
+  $('ptt-row').hidden=!pttMode;
+  $('ptt').disabled=!token||!disclosed||!$('consent').checked;
   $('swap-row').hidden=!voiceMode;
   document.body.classList.toggle('voice',voiceMode);
+  document.body.classList.toggle('ptt',pttMode);
 }
 // Auto-reconnect: provider/session failures keep the mic capturing (frames
 // ring-buffer and replay on ready) instead of stopping. Only repeated
@@ -67,7 +71,7 @@ function connect(s){
   if(active!==s||s.dead)return;
   const gen=++s.gen;s.ready=false;
   const ws=new WebSocket('wss://thai-suath-test-lftehsjtoz.cn-beijing.fcapp.run/stream');s.socket=ws;
-  ws.onopen=()=>{if(active===s&&s.gen===gen)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target}));};
+  ws.onopen=()=>{if(active===s&&s.gen===gen)ws.send(JSON.stringify({type:'start',invite:token,consent:true,language:s.lang,target:s.target,glossary:s.ptt?'med1':undefined}));};
   ws.onclose=()=>{if(active===s&&s.gen===gen)scheduleReconnect(s,'ws_close');};
   ws.onerror=()=>{if(active===s&&s.gen===gen)scheduleReconnect(s,'ws_error');};
   ws.onmessage=e=>{if(s.gen!==gen)return;try{onMessage(s,JSON.parse(e.data));}catch{}};
@@ -165,6 +169,7 @@ $('replay').onclick=()=>{unlockTTS();hideReplay();
   if(active&&active.lastReadout){const it=active.lastReadout;active.lastReadout=null;
     enqueueSpeak(active,it.text,it.src);}};
 $('stop').onclick=()=>stop();$('compact-stop').onclick=()=>stop();
+$('ptt-clear').onclick=()=>$('clear').click();
 $('clear').onclick=()=>{lines.innerHTML='';preview.textContent='';if(active){active.bubble=null;active.srcText='';active.dstText='';active.dstPreview='';active.pending=0;}};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)stop('页面已离开前台，麦克风已关闭');});
 window.addEventListener('pagehide',()=>{if(active)stop();});
@@ -256,7 +261,7 @@ function enqueueSpeak(s,text,src){
       // stop/start. iOS may suspend the AudioContext while TTS plays.
       try{s.context?.resume();}catch{} s.pcm?.reset();s.audioZero=null;s.lastSpeechAt=now();s.warnedSilence=false;
       s.armedAt=now();s.lastNonZeroAt=now();s.speechSince=0;
-      if(active===s&&s.ready)say(voiceMode?'朗读完，正在恢复收音…看电平条动了就可直接继续说，或点「换方向」让对方说。':listeningText(s));
+      if(active===s&&s.ready)say(s.ptt?'朗读完。按住大按钮说下一句，或点「换方向」让对方说。':voiceMode?'朗读完，正在恢复收音…看电平条动了就可直接继续说，或点「换方向」让对方说。':listeningText(s));
       if(s.rebuildPending){const r=s.rebuildPending;s.rebuildPending=null;rebuildCapture(s,r);return;}
       verifyCapture(s);return;}
     const u=new SpeechSynthesisUtterance(item.text);u.lang={zh:'zh-CN',th:'th-TH',en:'en-US'}[s.target];
@@ -332,7 +337,7 @@ function onMessage(s,m){
     say(listeningText(s));
   }else if(m.type==='end'&&m.id){if(s.ends.size>40)s.ends.clear();
     s.ends.set(m.id,{received:now(),end:(s.audioZero!==null&&Number.isFinite(m.audioEndMs))?s.audioZero+m.audioEndMs:null});}
-  else if(m.type==='partial'&&!s.rows.has(m.id)){s.lastSpeechAt=now();s.warnedSilence=false;s.lastAsrAt=now();s.speechSince=0;
+  else if(m.type==='partial'&&!s.rows.has(m.id)){if(s.ptt&&!pttHeld)return;s.lastSpeechAt=now();s.warnedSilence=false;s.lastAsrAt=now();s.speechSince=0;
     if(!isEcho(s,m.text)){// only the first partial after a final marks speech start;
       // later partials of the same utterance must not roll mid-sentence
       if(s.awaitingSpeech){s.awaitingSpeech=false;maybeRollForPause(s,now());}
@@ -343,6 +348,7 @@ function onMessage(s,m){
     if(/^[嗯啊呃哦唔][。！？.!?]?$/.test(m.text.trim())){if(s.bubble)renderPartial(s,'');return;} // single-char filler, no information
     s.lastSpeechAt=now();s.warnedSilence=false;s.lastAsrAt=now();s.speechSince=0;
     const clean=capSegment(m.text);
+    if(s.ptt&&!pttFinalKeep(clean)){if(s.bubble)renderPartial(s,'');return;} // C-30: crowd fragments dropped
     // Same final repeated back-to-back (echo loop) adds nothing; skip it and
     // its translation row so the box cannot fill with copies.
     if(s.lastFinal&&norm(clean)===s.lastFinal){if(s.bubble)renderPartial(s,'');return;}
@@ -365,7 +371,7 @@ function onMessage(s,m){
     bubble.timing.textContent=s.timingBase;
     const row={at,finished:false,src:clean};s.rows.set(m.id,row);updateNumberBadge(s);
     scrollLatest(true);
-  }else if(m.type==='translation-partial'&&m.text){
+  }else if(m.type==='translation-partial'&&m.text){if(s.ptt)return; // C-30: no grey preview spam in hospital mode
     // Grey preview while the speaker is still talking; the confirmed
     // translation for this sentence replaces it (appendDst clears preview).
     if(s.rows.get(m.id)?.finished)return;
@@ -401,7 +407,8 @@ async function setupCapture(s,mic){
   s.stream=mic;
   mic.getTracks().forEach(t=>t.addEventListener('ended',()=>{if(active===s&&!s.rebuilding)rebuildCapture(s,'track-ended');},{once:true}));
   const pcm=new Pcm16(s.context.sampleRate,buffer=>{
-    if(active!==s||s.speaking>0)return; // readout gate: discard, never buffer echo
+    if(active!==s||s.speaking>0)return;
+    if(s.ptt&&!pttHeld)return; // C-30: not held = nothing buffered or sent // readout gate: discard, never buffer echo
     const pcm16=new Int16Array(buffer);const mu=new Uint8Array(pcm16.length);
     for(let i=0;i<pcm16.length;i++){let v=pcm16[i];const sign=v<0?0x80:0;if(v<0)v=-v;if(v>32635)v=32635;v+=0x84;let exp=7;for(let m=0x4000;!(v&m)&&exp>0;m>>=1)exp--;mu[i]=~(sign|(exp<<4)|((v>>(exp+3))&0x0f))&0xff;}
     const ws=s.socket;
@@ -418,6 +425,12 @@ async function setupCapture(s,mic){
     if(rms>DEAD_LEVEL)s.lastNonZeroAt=t;
     showLevel(rms,s.speaking>0);
     if(s.speaking>0){pcm.reset();return;}
+    if(s.ptt){
+      if(!pttHeld){pcm.reset();return;} // C-30: crowd/ambient never leaves the phone
+      const g=pttGate(rms,s.lastLoudAt||0,t);
+      if(g.loud)s.lastLoudAt=t;
+      if(!g.pass){pcm.push(new Float32Array(data.length));return;} // silence keeps ASR timing, drops room noise
+    }
     if(rms>SPEECH_LEVEL){if(!s.speechSince)s.speechSince=t;}
     else if(s.speechSince&&t-s.speechSince>9000)s.speechSince=0;
     pcm.push(data);
@@ -488,6 +501,7 @@ function verifyCapture(s){
 }
 function healthTick(s){
   if(active!==s||s.dead||s.rebuilding||!s.captureReady)return;
+  if(s.ptt&&!pttHeld)return; // idle by design in hospital mode, not a dead mic
   const track=s.stream?.getAudioTracks?.()[0];
   const verdict=captureVerdict({nowMs:now(),lastCallbackAt:s.lastCallbackAt||0,lastNonZeroAt:s.lastNonZeroAt||0,
     contextState:s.context?.state,trackMuted:!!track?.muted,trackEnded:track?.readyState==='ended',
@@ -503,7 +517,7 @@ async function startListening(){
   const AC=window.AudioContext||window.webkitAudioContext;
   if(!isSecureContext||!navigator.mediaDevices?.getUserMedia||!AC){say('请用 iPhone Safari 打开 HTTPS 邀请链接。');return;}
   setAudioSession();
-  const s={lang,target,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:null,bubble:null,srcText:'',dstText:'',dstPreview:'',pending:0,timingBase:'',lastSpeechAt:now(),lastAsrAt:now(),speechSince:0,armedAt:now(),lastCallbackAt:now(),lastNonZeroAt:now(),level:0,warnedSilence:false,reconnector:new Reconnector(),gen:0};
+  const s={lang,target,ptt:pttMode,lastLoudAt:0,ready:false,captureReady:false,ends:new Map(),rows:new Map(),audioZero:null,buffer:new FrameBuffer(100),context:null,bubble:null,srcText:'',dstText:'',dstPreview:'',pending:0,timingBase:'',lastSpeechAt:now(),lastAsrAt:now(),speechSince:0,armedAt:now(),lastCallbackAt:now(),lastNonZeroAt:now(),level:0,warnedSilence:false,reconnector:new Reconnector(),gen:0};
   active=s;followLatest=true;update();say('连接中，请稍等…可先说话，首句不会丢');
   try{
     connect(s);
@@ -513,7 +527,7 @@ async function startListening(){
     if(active!==s||!ok)return;
     if(s.ready)clearTimeout(s.timer);s.buffer?.clear();
     s.healthTimer=setInterval(()=>healthTick(s),600);
-    s.watchdog=setInterval(()=>{if(active!==s||!s.ready)return;
+    s.watchdog=setInterval(()=>{if(active!==s||!s.ready||s.ptt)return;
       if(now()-s.lastSpeechAt>60000&&!s.warnedSilence){s.warnedSilence=true;
         say('⚠ 已有 1 分钟没有收到字幕。若对方还在说话，可能是网络断了：请点「停麦」再点「开始」重连。',true);}},5000);
   }catch(e){if(active===s)stop(e.name==='NotAllowedError'?'未允许麦克风，没有上传声音':'无法开始，请重试');}
@@ -521,30 +535,68 @@ async function startListening(){
 $('start').onclick=()=>{unlockTTS();startListening();}; // unlock synchronously in the tap (iOS)
 // Interactive voice mode: readout on, big swap button for turn-taking.
 // Subtitle mode keeps readout default OFF (echo risk, v13).
-function setVoiceMode(on){
-  if(on)unlockTTS(); // called from the mode button tap: unlock TTS in-gesture
-  voiceMode=on;
-  try{$('speak').checked=on;}catch{}
-  if(!on){try{speechSynthesis.cancel();}catch{}
+function setMode(mode,fromTap=true){
+  uiMode=mode;pttMode=mode==='ptt';voiceMode=mode!=='subtitle';
+  try{localStorage.setItem('uiMode',mode);}catch{}
+  if(voiceMode&&fromTap)unlockTTS(); // unlock TTS inside the tap gesture (iOS)
+  try{$('speak').checked=voiceMode;}catch{}
+  if(mode==='subtitle'){try{speechSynthesis.cancel();}catch{}
     if(active){active.speakQueue=[];active.speakGen=(active.speakGen||0)+1;stopSilenceKeepalive(active);active.speaking=0;active.readout=null;setMicMuted(active,false);}}
-  say(on?'交互语音：选方向，点开始，说完一句译文会朗读；点「换方向」让对方说。建议戴一只耳机，朗读时听不到对方说话。'
+  if(active&&active.ptt!==pttMode)stop('模式已切换，麦克风已关闭。');
+  say(mode==='ptt'?'🏥 一对一·医院模式：选好方向，勾选同意，然后按住大按钮说一句，松开就翻译朗读。不按住，不会听周围人说话。'
+      :mode==='voice'?'交互语音：选方向，点开始，说完一句译文会朗读；点「换方向」让对方说。建议戴一只耳机，朗读时听不到对方说话。'
         :(token?'字幕模式：选择语言，确认后点开始。':NO_TOKEN_MSG));
   update();
 }
-$('mode-voice').onclick=()=>setVoiceMode(true);
-$('mode-subtitle').onclick=()=>setVoiceMode(false);
+$('mode-voice').onclick=()=>setMode('voice');
+$('mode-subtitle').onclick=()=>setMode('subtitle');
+$('mode-ptt').onclick=()=>setMode('ptt');
+// C-30 push-to-talk: hold = only my sentence is sent; release = silence flush
+// so the cloud VAD finals the sentence, then translation + readout (mic gated).
+let pttFlushTimer=null;
+function pttPress(e){
+  e.preventDefault();unlockTTS();
+  if(!token){say(NO_TOKEN_MSG,true);return;}
+  if(!disclosed||!$('consent').checked){say('请先勾选上面的同意框，再按住说话。',true);return;}
+  if(active&&active.speaking>0){say('正在朗读译文，念完再按住说。');return;}
+  clearInterval(pttFlushTimer);pttHeld=true;
+  const b=$('ptt');b.classList.add('held');b.textContent='🔴 正在听…松开翻译';
+  try{b.setPointerCapture(e.pointerId);}catch{}
+  if(!active)startListening();
+  say('正在听'+({th:'泰语',zh:'中文',en:'英文'}[lang])+'…说完松开按钮。');
+}
+function pttRelease(){
+  if(!pttHeld)return;pttHeld=false;
+  const b=$('ptt');b.classList.remove('held');b.textContent='🎙 按住说话';
+  const s=active;if(!s||!s.ptt)return;
+  say('松开，正在翻译…');
+  let n=0;clearInterval(pttFlushTimer);
+  pttFlushTimer=setInterval(()=>{
+    n++;
+    if(active===s&&s.ready&&s.socket?.readyState===WebSocket.OPEN){try{s.socket.send(silenceFrame());}catch{}}
+    if(n>=22){clearInterval(pttFlushTimer);
+      if(active===s&&!pttHeld&&!(s.speaking>0))say('🏥 按住大按钮说下一句，或点「换方向」让对方说。');}
+  },100);
+}
+$('ptt').addEventListener('pointerdown',pttPress);
+$('ptt').addEventListener('pointerup',pttRelease);
+$('ptt').addEventListener('pointercancel',pttRelease);
+$('ptt').addEventListener('contextmenu',e=>e.preventDefault());
 $('swap').onclick=async()=>{
-  unlockTTS();
+  unlockTTS();pttHeld=false;
   const wasActive=!!active;
   stop('换方向中…');
   [lang,target]=swapDirection(lang,target);
   update();
+  if(pttMode){say('已换方向：'+DIR_LABEL[lang+'-'+target]+'。把手机给对方，按住大按钮让对方说，松开翻译。');return;}
   if(wasActive&&token&&disclosed&&$('consent').checked){
     say('现在听'+({th:'泰语',zh:'中文',en:'英文'}[lang])+'，请对方说…');
     await startListening();
   }else say('方向已切换：'+DIR_LABEL[lang+'-'+target]+'，点开始');
 };
-say(token?'选择语言，确认后点开始。':NO_TOKEN_MSG);update();
+// Restore last mode (hospital mode must survive reopening the icon).
+try{const m=localStorage.getItem('uiMode');if(m==='ptt'||m==='voice')setMode(m,false);}catch{}
+if(uiMode==='subtitle')say(token?'选择语言，确认后点开始。':NO_TOKEN_MSG);update();
 
 $('privacy').textContent='我知道：开启后，麦克风声音会发到阿里云中国北京识别，文字会发到现有北京翻译服务。此网页不保存历史，服务商留存未核实。请先征得在场者同意，不使用敏感材料。';
 disclosed=true;$('consent').disabled=false;update();
