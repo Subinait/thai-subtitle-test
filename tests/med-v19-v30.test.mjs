@@ -49,7 +49,7 @@ t('final gate medMode only',()=>assert(backend.includes('if(medMode&&!medFinalKe
 t('drm21 selection untouched',()=>assert(backend.includes("m.glossary==='drm21'?DRM_GLOSSARY:medMode?MED_GLOSSARY:''")));
 t('guard anti-dump all targets',()=>assert.equal((backend.match(/Never copy or list glossary entries/g)||[]).length,3));
 t('frontend version 30 sync',()=>{
-  assert(app.includes('interactive.mjs?v=2026.12.24-30'));
-  assert.equal(readFileSync(new URL('../bpath/version.txt',import.meta.url),'utf8').trim(),'2026.12.24-30')});
+  assert(app.includes('interactive.mjs?v=2026.12.24-31'));
+  assert.equal(readFileSync(new URL('../bpath/version.txt',import.meta.url),'utf8').trim(),'2026.12.24-31')});
 t('frontend ptt keep only in ptt branch',()=>assert(app.includes('if(s.ptt&&!pttFinalKeep(clean))')));
 console.log(n+' passed');

@@ -42,3 +42,14 @@ body.ptt #start,body.ptt #stop{display:none}
 body.listening #ptt-row{display:block}
 body.listening #ptt-hint{display:none}
 #ptt-clear{width:100%;min-height:44px;margin-top:8px}
+
+#turn-state{font-weight:700;font-size:1.02rem;margin:6px 2px;color:#b0d4c6}
+#confirm-card{background:#fdd564;color:#102927;border-radius:14px;padding:14px;margin:10px 0}
+#confirm-card[hidden]{display:none}
+#confirm-title{font-weight:800;font-size:1.15rem;margin:.2em 0}
+#confirm-dir{font-weight:700;margin:.2em 0}
+#confirm-src{font-size:1.2rem;margin:.3em 0;overflow-wrap:anywhere}
+#confirm-dst{font-size:1.55rem;font-weight:800;line-height:1.45;margin:.3em 0;overflow-wrap:anywhere}
+#confirm-yes{background:#102927;color:#72dec1;border-color:#102927;min-height:58px;font-size:1.15rem}
+#confirm-no{min-height:58px;font-size:1.15rem}
+#ptt-cancel:not(:disabled){border-color:#fba49c;color:#ffd9d3}
